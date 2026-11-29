@@ -106,7 +106,7 @@ p{line-height:1.6;color:#b5bac1}</style></head><body><div class="card">
 
 // onAuthorized(user, guildId, userId) lets index.js use the live Discord client
 // (e.g. re-apply the verified role) without this module needing a bot token.
-function start(onAuthorized) {
+function start(onAuthorized, hooks = {}) {
   // The HTTP server also serves /health for hosting, so it must run even when
   // OAuth is not configured. Only the /callback route needs the secret.
   if (!enabled()) {
@@ -131,7 +131,27 @@ function start(onAuthorized) {
     // Build marker — lets us confirm which version the host is running.
     if (url.pathname === '/version') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-      return res.end('visual-v57-2026-11-29');
+      return res.end('visual-v58-2026-11-29');
+    }
+
+    // Diagnostic view of the live Discord client and status refresh loop.
+    if (url.pathname === '/bot-status') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(
+        JSON.stringify(hooks.diagnostics ? hooks.diagnostics() : { ready: false })
+      );
+    }
+
+    // Force the same refresh path the 30s loop uses, for keep-alive probes.
+    if (url.pathname === '/status-tick') {
+      try {
+        const refreshed = hooks.statusTick ? await hooks.statusTick() : 0;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ refreshed }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ error: err.message }));
+      }
     }
 
     if (url.pathname !== '/callback') {

@@ -64,7 +64,7 @@ if (process.env.ENABLE_MEMBERS_INTENT === 'true') {
   intents.push(GatewayIntentBits.GuildMembers);
 }
 
-const WATCH_ACTIVITY = 'ONLYFANS';
+const WATCH_ACTIVITY = 'North District';
 
 const client = new Client({
   intents,
@@ -163,6 +163,16 @@ function migratePanelImageDefaults() {
 // channels for an existing card and avoid pointless edits when nothing changed.
 const statusSignatures = new Map();
 const statusDiscoveryDone = new Set();
+const statusDebug = {
+  ticks: 0,
+  edits: 0,
+  skips: 0,
+  lastTick: null,
+  lastEdit: null,
+  lastSkip: null,
+  lastError: null,
+  readyAt: null,
+};
 
 function statusSignature(status, bannerUrl = '') {
   return JSON.stringify([
@@ -320,7 +330,11 @@ async function refreshStatusCard(guild, force = false) {
   const cfg = configFor(guild.id);
   const status = await getServerStatus(cfg.statusCode || DEFAULT_STATUS_CODE);
   const signature = statusSignature(status, cfg.statusBannerUrl);
-  if (!force && statusSignatures.get(stored.message.id) === signature) return false;
+  if (!force && statusSignatures.get(stored.message.id) === signature) {
+    statusDebug.skips += 1;
+    statusDebug.lastSkip = new Date().toISOString();
+    return false;
+  }
 
   const image = await buildStatusCard({ status, bannerUrl: cfg.statusBannerUrl });
   try {
@@ -331,9 +345,13 @@ async function refreshStatusCard(guild, force = false) {
       components: [buildStatusComponents(status.code)],
     });
     statusSignatures.set(stored.message.id, signature);
+    statusDebug.edits += 1;
+    statusDebug.lastEdit = new Date().toISOString();
+    statusDebug.lastError = null;
     return true;
   } catch (err) {
     console.error(`[status-refresh] ${guild.id}:`, err.message);
+    statusDebug.lastError = `${guild.id}: ${err.message}`;
     guildConfig.set(guild.id, { statusMessageId: null });
     statusDiscoveryDone.delete(guild.id);
     return false;
@@ -2663,10 +2681,31 @@ oauthServer.start(async (user, guildId) => {
   } catch (err) {
     console.error('[oauth] role:', err.message);
   }
+}, {
+  diagnostics: () => ({
+    readyAt: statusDebug.readyAt,
+    wsStatus: client.ws?.status || null,
+    guilds: client.guilds?.cache?.size || 0,
+    ...statusDebug,
+    signatures: [...statusSignatures.entries()],
+  }),
+  statusTick: async () => {
+    const guilds = [...client.guilds.cache.values()];
+    await Promise.all(
+      guilds.map((guild) =>
+        refreshStatusCard(guild, true).catch((err) => {
+          statusDebug.lastError = `${guild.id}: ${err.message}`;
+          return false;
+        })
+      )
+    );
+    return guilds.length;
+  },
 });
 
 client.once(Events.ClientReady, async (c) => {
   console.log(`✅ Logged in as ${c.user.tag}`);
+  statusDebug.readyAt = new Date().toISOString();
   applyWatchPresence();
   setInterval(applyWatchPresence, 5 * 60 * 1000).unref?.();
   await restoreGiveaways();
@@ -2731,6 +2770,8 @@ client.once(Events.ClientReady, async (c) => {
 
   // Keep the public status card current when FiveM player counts change.
   setInterval(() => {
+    statusDebug.ticks += 1;
+    statusDebug.lastTick = new Date().toISOString();
     for (const guild of c.guilds.cache.values()) {
       refreshStatusCard(guild).catch((err) =>
         console.error('[status-refresh]', err.message)
