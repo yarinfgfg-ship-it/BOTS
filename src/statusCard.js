@@ -219,7 +219,7 @@ async function buildStatusCard({ status, bannerUrl = '' }) {
   ctx.textAlign = 'left';
   ctx.font = `bold 19px ${FONT}`;
   ctx.fillStyle = rgba(accent, 0.95);
-  ctx.fillText('N E W   L I F E   R P', 66, 74);
+  ctx.fillText('N O R T H   D I S T R I C T', 66, 74);
 
   const state = status.online ? 'אונליין' : 'אופליין';
   ctx.font = `bold 26px ${FONT}`;
@@ -241,7 +241,10 @@ async function buildStatusCard({ status, bannerUrl = '' }) {
 
   ctx.font = `bold 58px ${FONT}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(shorten(status.name || 'New Life RP', 28), W - 66, 186);
+  const displayName = /new life/i.test(status.name || '')
+    ? 'North District'
+    : status.name || 'North District';
+  ctx.fillText(shorten(displayName, 28), W - 66, 186);
 
   const visibleLink = `cfx.re/join/${status.code}`;
   ctx.direction = 'ltr';

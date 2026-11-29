@@ -1,9 +1,9 @@
 module.exports = {
   colors: { panel: '#5865F2' },
   footer: '🫡 אימות חברים · לחיצה אחת',
-  title: '🛡️ אימות משתמשים - Nort District',
+  title: '🛡️ אימות משתמשים - North District',
   description: [
-    'ברוכים הבאים לשרת Nort District!',
+    'ברוכים הבאים לשרת North District!',
     '',
     "כדי לקבל גישה לכל ערוצי הקהילה ולקבל את הרול אזרח, יש ללחוץ על הכפתור הירוק למטה 'אמת את עצמך ✅'.",
     '',

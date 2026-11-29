@@ -140,7 +140,7 @@ async function getServerStatus(input = DEFAULT_STATUS_CODE) {
     (cfxName && cfxName.toLowerCase() !== 'default fxserver') ||
     (!directName && cfxName)
       ? cfxName
-      : directName || cfxName || 'New Life RP';
+      : directName || cfxName || 'North District';
 
   const adminOnly = cfx
     ? isTrue(cfx.vars?.sv_appearAllowlisted) ||
@@ -241,7 +241,7 @@ function buildStatusEmbed(status) {
         inline: true,
       }
     )
-    .setFooter({ text: `New Life RP • ${status.code}` })
+    .setFooter({ text: `North District • ${status.code}` })
     .setTimestamp();
 
   return embed;

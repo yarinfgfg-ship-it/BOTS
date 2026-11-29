@@ -124,9 +124,9 @@ module.exports = {
   verify: {
     roleName: '🫡 מאומת',
     roleColor: '#57F287',
-    title: '🛡️ אימות משתמשים - Nort District',
+    title: '🛡️ אימות משתמשים - North District',
     description: [
-      'ברוכים הבאים לשרת Nort District!',
+      'ברוכים הבאים לשרת North District!',
       '',
       "כדי לקבל גישה לכל ערוצי הקהילה ולקבל את הרול אזרח, יש ללחוץ על הכפתור הירוק למטה 'אמת את עצמך ✅'.",
       '',
