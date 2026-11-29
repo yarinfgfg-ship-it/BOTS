@@ -115,7 +115,24 @@ function configFor(guildId) {
     staffRoles: [],
     logChannel: config.ids.logChannel,
     categories: config.ticketCategories,
+    hidePanelImage: true,
   });
+}
+
+/**
+ * One-time migration: every saved server switches to the text-only panel.
+ * An admin who wants the picture back runs /ticket-image upload or /ticket-image url.
+ */
+function migratePanelImageDefaults() {
+  const all = guildConfig.load();
+  let changed = false;
+  for (const [guildId, cfg] of Object.entries(all)) {
+    if (cfg.hidePanelImage !== true) {
+      cfg.hidePanelImage = true;
+      changed = true;
+    }
+  }
+  if (changed) guildConfig.save(all);
 }
 
 // The public status card is edited in place. These two maps avoid rescanning
@@ -643,8 +660,10 @@ async function refreshPanelEmbeds(guild, guildCfg) {
         if (guildCfg.panelDescription) {
           embed.setDescription(fill(guildCfg.panelDescription, dateVars()));
         }
-        embed.setImage(visual.imageUrl);
-        await panel.edit({ embeds: [embed], components, files: visual.files });
+        // Clearing with null removes the image field entirely. Passing an empty
+        // files array drops the old attachment reference from the embed.
+        embed.setImage(visual.imageUrl || null);
+        await panel.edit({ embeds: [embed.toJSON()], components, files: visual.files });
         updated++;
       }
     } catch (err) {
@@ -766,6 +785,10 @@ function ticketCategorySelect(guildCfg) {
  * uploaded pictures, no generated canvas card, and no bot avatar thumbnail.
  */
 async function panelVisual(guildCfg) {
+  // Truly text-only panel: no embed image and no attachment is sent at all.
+  // Setting imageUrl:null alone is not enough — the generated canvas below
+  // would just re-add the picture the operator asked to remove.
+  if (guildCfg.hidePanelImage) return { imageUrl: null, files: [] };
   if (guildCfg.imageUrl) return { imageUrl: guildCfg.imageUrl, files: [] };
 
   const name = 'ticket-panel.png';
@@ -1085,7 +1108,17 @@ async function getTicketsCategory(guild) {
   const configuredId = config.ids.category;
   if (configuredId) {
     category = await guild.channels.fetch(configuredId).catch(() => null);
-    if (category && category.type !== ChannelType.GuildCategory) category = null;
+    if (category) {
+      // guild.channels.fetch(id) can return a channel from another guild. Reusing
+      // that ID as `parent` on a channel create fails with a generic Discord error.
+      const ownerId = category.guild?.id || category.guildId;
+      if (
+        category.type !== ChannelType.GuildCategory ||
+        (ownerId && ownerId !== guild.id)
+      ) {
+        category = null;
+      }
+    }
   }
 
   if (!category) {
@@ -3819,7 +3852,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
             vars: dateVars(),
           });
           const visual = await panelVisual(guildCfg);
-          embed.setImage(visual.imageUrl);
+          if (visual.imageUrl) embed.setImage(visual.imageUrl);
           brandEmbed(embed);
 
           await interaction.channel.send({
@@ -4194,7 +4227,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
           const sub = interaction.options.getSubcommand();
 
           if (sub === 'remove') {
-            guildConfig.set(gid, { imageUrl: null });
+            // hidePanelImage is the real switch. Without it panelVisual() would
+            // regenerate the canvas card and the picture would come right back.
+            guildConfig.set(gid, { imageUrl: null, hidePanelImage: true });
             const cfg = configFor(gid);
             const tickets = await refreshTicketEmbeds(interaction.guild, cfg);
             const panels = await refreshPanelEmbeds(interaction.guild, cfg);
@@ -4219,7 +4254,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
             return reply(interaction, { content: '⚠️ יש לספק קובץ תמונה או קישור תקין.' });
           }
 
-          guildConfig.set(gid, { imageUrl: url });
+          guildConfig.set(gid, { imageUrl: url, hidePanelImage: false });
           const cfg = configFor(gid);
           const tickets = await refreshTicketEmbeds(interaction.guild, cfg);
           const panels = await refreshPanelEmbeds(interaction.guild, cfg);
@@ -4319,9 +4354,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       (interaction.customId === 'ticket_create_select' ||
         interaction.customId === 'ticket_category_select')
     ) {
-      const chosen = configFor(interaction.guild.id).categories.find(
-        (c) => c.value === interaction.values[0]
-      );
+      const savedCategories = configFor(interaction.guild.id).categories;
+      const categories = Array.isArray(savedCategories) ? savedCategories : config.ticketCategories;
+      const chosen = categories.find((c) => c.value === interaction.values[0]);
       if (!chosen) {
         return reply(interaction, { content: '⚠️ קטגוריה לא תקינה.' });
       }
@@ -4469,7 +4504,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
   } catch (error) {
     console.error('[ticket] Interaction error:', error);
-    const message = '⚠️ אירעה שגיאה. נסו שוב.';
+    const detail = String(error?.message || error || '').slice(0, 300);
+    const message = `⚠️ אירעה שגיאה. נסו שוב.\n\`${detail.replace(/`/g, "'")}\``;
     try {
       if (interaction.isButton() && interaction.deferred) {
         await interaction.followUp({ content: message, ephemeral: true });
@@ -4483,4 +4519,5 @@ client.on(Events.InteractionCreate, async (interaction) => {
 });
 
 migrateTicketDefaults();
+migratePanelImageDefaults();
 client.login(process.env.DISCORD_TOKEN);
