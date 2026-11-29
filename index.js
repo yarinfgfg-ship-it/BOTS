@@ -21,6 +21,7 @@ const {
   ChannelType,
   PermissionFlagsBits,
   Events,
+  ActivityType,
   AttachmentBuilder,
 } = require('discord.js');
 
@@ -63,10 +64,23 @@ if (process.env.ENABLE_MEMBERS_INTENT === 'true') {
   intents.push(GatewayIntentBits.GuildMembers);
 }
 
+const WATCH_ACTIVITY = 'ONLYFANS';
+
 const client = new Client({
   intents,
   partials: [Partials.Message, Partials.Channel],
+  presence: {
+    status: 'online',
+    activities: [{ name: WATCH_ACTIVITY, type: ActivityType.Watching }],
+  },
 });
+
+function applyWatchPresence() {
+  if (!client.user) return;
+  client.user
+    .setActivity(WATCH_ACTIVITY, { type: ActivityType.Watching })
+    .catch((err) => console.error('[presence]', err.message));
+}
 
 const TICKET_CATEGORY_NAME = 'tickets';
 const TICKET_PREFIX = 'tickets-';
@@ -2653,6 +2667,8 @@ oauthServer.start(async (user, guildId) => {
 
 client.once(Events.ClientReady, async (c) => {
   console.log(`✅ Logged in as ${c.user.tag}`);
+  applyWatchPresence();
+  setInterval(applyWatchPresence, 5 * 60 * 1000).unref?.();
   await restoreGiveaways();
   await restoreCommunity();
 
