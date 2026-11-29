@@ -23,6 +23,13 @@ const {
 const config = require('./config');
 const { buildTicketPanelCard } = require('./panelCard');
 
+const TICKET_CATEGORY_NAME = 'tickets';
+const TICKET_PREFIX = 'tickets-';
+const TICKET_NAME_RE = /^tickets?-(\d+)/;
+function isTicketName(name) {
+  return TICKET_NAME_RE.test(String(name || ''));
+}
+
 const token = process.env.DISCORD_TOKEN;
 const clientId = process.env.CLIENT_ID;
 if (!token || !clientId) {
@@ -221,24 +228,23 @@ async function openTicket(interaction, chosen) {
   );
   if (existing) return reply(interaction, fill(config.duplicate, { channel: `<#${existing.id}>` }));
 
-  let category = null;
-  const configuredId = chosen?.categoryId || '';
-  if (configuredId) category = guild.channels.cache.get(configuredId) || null;
-  if (!category || category.type !== ChannelType.GuildCategory) {
-    category =
-      guild.channels.cache.find(
-        (ch) => ch.type === ChannelType.GuildCategory && ch.name === (chosen?.label || 'TICKETS')
-      ) || guild.channels.cache.find((ch) => ch.type === ChannelType.GuildCategory && ch.name === 'TICKETS') || null;
-  }
+  let category = guild.channels.cache.find(
+    (ch) =>
+      ch.type === ChannelType.GuildCategory &&
+      String(ch.name || '').toLowerCase() === TICKET_CATEGORY_NAME
+  ) || null;
   if (!category) {
     category = await guild.channels
-      .create({ name: 'TICKETS', type: ChannelType.GuildCategory })
+      .create({ name: TICKET_CATEGORY_NAME, type: ChannelType.GuildCategory })
       .catch(() => null);
+  }
+  if (category && category.name !== TICKET_CATEGORY_NAME) {
+    await category.setName(TICKET_CATEGORY_NAME).catch(() => {});
   }
   if (!category) return reply(interaction, config.noCategory);
 
   const numbers = guild.channels.cache
-    .map((ch) => /^ticket-(\d+)/.exec(ch.name || ''))
+    .map((ch) => TICKET_NAME_RE.exec(ch.name || ''))
     .filter(Boolean)
     .map((m) => Number(m[1]));
   const number = String(numbers.length ? Math.max(...numbers) + 1 : 1).padStart(3, '0');
@@ -280,7 +286,7 @@ async function openTicket(interaction, chosen) {
   }
 
   const channel = await guild.channels.create({
-    name: `ticket-${number}`,
+    name: `${TICKET_PREFIX}${number}`,
     type: ChannelType.GuildText,
     parent: category.id,
     topic: `creator:${user.id}|status:open|category:${chosen?.value || 'default'}`,

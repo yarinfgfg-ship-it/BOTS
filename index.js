@@ -68,7 +68,12 @@ const client = new Client({
   partials: [Partials.Message, Partials.Channel],
 });
 
-const TICKET_PREFIX = 'ticket-';
+const TICKET_CATEGORY_NAME = 'tickets';
+const TICKET_PREFIX = 'tickets-';
+const TICKET_NAME_RE = /^tickets?-(\d+)/;
+function isTicketName(name) {
+  return TICKET_NAME_RE.test(String(name || ''));
+}
 
 // Only these user IDs may use /dm and /alert (no role checks).
 const OWNER_IDS = (process.env.BOT_OWNER_IDS || '')
@@ -591,7 +596,7 @@ async function refreshOneTicket(channel, guildCfg) {
 
 async function refreshTicketEmbeds(guild, guildCfg) {
   const channels = [...guild.channels.cache.values()].filter(
-    (ch) => ch.type === ChannelType.GuildText && /^ticket-\d+/.test(ch.name || '')
+    (ch) => ch.type === ChannelType.GuildText && isTicketName(ch.name)
   );
 
   let updated = 0;
@@ -971,7 +976,7 @@ async function setMeta(channel, meta) {
 }
 
 function ticketNumber(channel) {
-  const match = /^ticket-(\d+)/.exec(channel.name || '');
+  const match = TICKET_NAME_RE.exec(channel.name || '');
   return match ? match[1] : '????';
 }
 
@@ -984,7 +989,7 @@ function writeTicketLifecycleLog(guildId, number, patch, options) {
 }
 
 function isTicketChannel(channel) {
-  return channel && channel.type === ChannelType.GuildText && /^ticket-\d+/.test(channel.name || '');
+  return channel && channel.type === ChannelType.GuildText && isTicketName(channel.name);
 }
 
 function isSupport(member) {
@@ -1074,30 +1079,82 @@ async function dmSpecificUser(interaction, settings) {
 /* Ticket creation                                                     */
 /* ------------------------------------------------------------------ */
 
-async function createTicket(interaction, ticketCategory) {
-  const { guild, user } = interaction;
-
+async function getTicketsCategory(guild) {
   let category = null;
-  const configuredCategoryId = ticketCategory?.categoryId || (!ticketCategory ? config.ids.category : '');
-  if (configuredCategoryId) {
-    category = await guild.channels.fetch(configuredCategoryId).catch(() => null);
+
+  const configuredId = config.ids.category;
+  if (configuredId) {
+    category = await guild.channels.fetch(configuredId).catch(() => null);
+    if (category && category.type !== ChannelType.GuildCategory) category = null;
   }
 
-  // On a new server the configured ID won't exist — find or create the category by name.
-  if (!category || category.type !== ChannelType.GuildCategory) {
-    const wantedName = ticketCategory?.label || 'TICKETS';
+  if (!category) {
     category =
       guild.channels.cache.find(
-        (ch) => ch.type === ChannelType.GuildCategory && ch.name === wantedName
+        (ch) =>
+          ch.type === ChannelType.GuildCategory &&
+          String(ch.name || '').toLowerCase() === TICKET_CATEGORY_NAME
       ) || null;
+  }
 
-    if (!category) {
-      category = await guild.channels
-        .create({ name: wantedName, type: ChannelType.GuildCategory, reason: 'Ticket category' })
-        .catch(() => null);
+  if (!category) {
+    const all = await guild.channels.fetch().catch(() => null);
+    if (all) {
+      category =
+        all.find(
+          (ch) =>
+            ch.type === ChannelType.GuildCategory &&
+            String(ch.name || '').toLowerCase() === TICKET_CATEGORY_NAME
+        ) || null;
     }
   }
 
+  if (!category) {
+    category = await guild.channels
+      .create({
+        name: TICKET_CATEGORY_NAME,
+        type: ChannelType.GuildCategory,
+        reason: 'Single tickets category',
+      })
+      .catch(() => null);
+  }
+
+  if (category && category.name !== TICKET_CATEGORY_NAME) {
+    await category.setName(TICKET_CATEGORY_NAME, { reason: 'Unify tickets category' }).catch(() => {});
+  }
+  return category;
+}
+
+async function normalizeTicketsInGuild(guild) {
+  const category = await getTicketsCategory(guild);
+  if (!category) return 0;
+
+  const all = await guild.channels.fetch().catch(() => guild.channels.cache);
+  let changed = 0;
+  for (const channel of all.values()) {
+    if (!channel || channel.type !== ChannelType.GuildText || !isTicketName(channel.name)) continue;
+
+    const renamed =
+      channel.name.startsWith('ticket-')
+        ? `${TICKET_PREFIX}${channel.name.slice('ticket-'.length)}`
+        : null;
+    const reparented = channel.parentId !== category.id;
+
+    if (renamed) {
+      await channel.setName(renamed, { reason: 'Unify ticket channel names' }).catch(() => {});
+    }
+    if (reparented) {
+      await channel.setParent(category.id, { reason: 'Unify tickets category' }).catch(() => {});
+    }
+    if (renamed || reparented) changed++;
+  }
+  return changed;
+}
+
+async function createTicket(interaction, ticketCategory) {
+  const { guild, user } = interaction;
+
+  const category = await getTicketsCategory(guild);
   if (!category) {
     return reply(interaction, { content: '⚠️ לא ניתן ליצור את קטגוריית הטיקטים.' });
   }
@@ -1105,7 +1162,7 @@ async function createTicket(interaction, ticketCategory) {
   const existing = guild.channels.cache.find(
     (ch) =>
       ch.type === ChannelType.GuildText &&
-      ch.name.startsWith(TICKET_PREFIX) &&
+      isTicketName(ch.name) &&
       (ch.topic || '').includes(`creator:${user.id}`)
   );
 
@@ -1116,7 +1173,7 @@ async function createTicket(interaction, ticketCategory) {
   }
 
   const numbers = guild.channels.cache
-    .map((ch) => /^ticket-(\d+)/.exec(ch.name || ''))
+    .map((ch) => TICKET_NAME_RE.exec(ch.name || ''))
     .filter(Boolean)
     .map((match) => Number(match[1]));
   const next = numbers.length ? Math.max(...numbers) + 1 : 1;
@@ -1342,7 +1399,7 @@ async function applyRename(interaction) {
   const clean = sanitizeTicketName(interaction.fields.getTextInputValue('ticket_new_name'));
   const number = ticketNumber(interaction.channel);
 
-  await interaction.channel.setName(`ticket-${number}-${clean}`, {
+  await interaction.channel.setName(`tickets-${number}-${clean}`, {
     reason: `Renamed by ${interaction.user.tag}`,
   });
 
@@ -2581,6 +2638,10 @@ client.once(Events.ClientReady, async (c) => {
       // Repair the verify role and status banner from Discord state before
       // panels/replies use them.
       await ensureVerifyRole(guild);
+      const normalizedTickets = await normalizeTicketsInGuild(guild);
+      if (normalizedTickets) {
+        console.log(`[sync] ${guild.id}: normalized ${normalizedTickets} ticket channels`);
+      }
       const markedBanner = await findStatusBanner(guild);
       if (markedBanner) await rememberStatusBanner(guild, markedBanner);
       const cfg = configFor(guild.id);
@@ -3933,7 +3994,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
           }
 
           const clean = sanitizeTicketName(interaction.options.getString('name'));
-          const name = `ticket-${ticketNumber(target)}-${clean}`;
+          const name = `tickets-${ticketNumber(target)}-${clean}`;
           await target.setName(name, { reason: `Renamed by ${interaction.user.tag}` });
           return reply(interaction, { content: `✅ שם הטיקט עודכן ל־\`${name}\`.` });
         }
@@ -4239,7 +4300,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
           const tickets = interaction.guild.channels.cache
             .filter(
               (ch) =>
-                ch.type === ChannelType.GuildText && /^ticket-\d+/.test(ch.name || '')
+                ch.type === ChannelType.GuildText && isTicketName(ch.name)
             )
             .map((ch) => `<#${ch.id}> — \`${ch.name}\``);
 

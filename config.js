@@ -485,7 +485,7 @@ module.exports = {
   // ---------------------------------------------------------------------
   // שמות ערוצים ושונות
   // ---------------------------------------------------------------------
-  channelName: 'ticket-{number}-{username}',
+  channelName: 'tickets-{number}-{username}',
   numberPadding: 3,
   transcriptLimit: 500,
 };
