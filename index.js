@@ -2708,8 +2708,36 @@ client.once(Events.ClientReady, async (c) => {
   statusDebug.readyAt = new Date().toISOString();
   applyWatchPresence();
   setInterval(applyWatchPresence, 5 * 60 * 1000).unref?.();
-  await restoreGiveaways();
-  await restoreCommunity();
+
+  // Status and protection loops start before any blocking restore work.
+  const runStatusTick = () => {
+    statusDebug.ticks += 1;
+    statusDebug.lastTick = new Date().toISOString();
+    for (const guild of c.guilds.cache.values()) {
+      refreshStatusCard(guild).catch((err) => {
+        statusDebug.lastError = `${guild.id}: ${err.message}`;
+      });
+    }
+  };
+  setInterval(runStatusTick, 30_000).unref?.();
+  runStatusTick();
+
+  setInterval(() => {
+    antiNuke
+      .tick(c, [c.user.id, PRIVATE_OWNER_ID])
+      .catch((err) => console.error('[anti-nuke]', err.message));
+  }, 30_000).unref?.();
+
+  try {
+    await restoreGiveaways();
+  } catch (err) {
+    console.error('[restore] giveaways:', err.message);
+  }
+  try {
+    await restoreCommunity();
+  } catch (err) {
+    console.error('[restore] community:', err.message);
+  }
 
   // Inactivity auto-close (off by default until /ticket-autoclose is set).
   setInterval(() => {
@@ -2759,25 +2787,6 @@ client.once(Events.ClientReady, async (c) => {
       console.error(`[sync] ${guild.id}: ${err.message}`);
     }
   }
-
-  // Audit-log watchdog. It checks for mass deletions/permission changes and
-  // restores the saved roles/channels if a nuke is detected.
-  setInterval(() => {
-    antiNuke
-      .tick(c, [c.user.id, PRIVATE_OWNER_ID])
-      .catch((err) => console.error('[anti-nuke]', err.message));
-  }, 30_000).unref?.();
-
-  // Keep the public status card current when FiveM player counts change.
-  setInterval(() => {
-    statusDebug.ticks += 1;
-    statusDebug.lastTick = new Date().toISOString();
-    for (const guild of c.guilds.cache.values()) {
-      refreshStatusCard(guild).catch((err) =>
-        console.error('[status-refresh]', err.message)
-      );
-    }
-  }, 30_000).unref?.();
 });
 
 // Never let an unexpected async error take the whole bot down.
