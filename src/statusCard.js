@@ -1,6 +1,7 @@
+const fs = require('fs');
 const path = require('path');
 const { createCanvas, GlobalFonts, loadImage } = require('@napi-rs/canvas');
-const { joinLink, statusAccessText } = require('./serverStatus');
+const { statusAccessText } = require('./serverStatus');
 
 const FONT = 'StatusCardHebrew';
 try {
@@ -14,19 +15,8 @@ try {
 
 const W = 1200;
 const H = 675;
-
-function clean(text) {
-  return String(text ?? '')
-    .replace(/\^[\dA-Fa-f]/g, '')
-    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function shorten(text, max) {
-  const value = clean(text);
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
-}
+const TEMPLATE_FILE = path.join(__dirname, 'assets', 'status-template.png');
+let templateCache;
 
 function rgba(hex, alpha) {
   const raw = String(hex || '#C3AE68').replace('#', '');
@@ -89,6 +79,16 @@ async function loadRemoteImage(url, timeoutMs = 6000) {
   }
 }
 
+async function loadTemplate() {
+  if (templateCache !== undefined) return templateCache;
+  try {
+    templateCache = await loadImage(fs.readFileSync(TEMPLATE_FILE));
+  } catch {
+    templateCache = null;
+  }
+  return templateCache;
+}
+
 function compactUptime(ms) {
   if (!Number.isFinite(ms) || ms < 0) return '—';
   const total = Math.floor(ms / 1000);
@@ -112,7 +112,7 @@ function shortRelative(ms) {
   return `לפני ${Math.floor(hours / 24)} יום`;
 }
 
-// Deterministic grain keeps the card photographic without flickering on refresh.
+// Deterministic grain keeps the fallback photographic without flickering.
 function drawGrain(ctx, accent) {
   let seed = 20261126;
   const next = () => {
@@ -175,143 +175,139 @@ function drawPlayerBar(ctx, right, y, players, maxPlayers, accent) {
   }
 }
 
+function drawPanel(ctx, x, y, w, h, accent, alpha = 0.9) {
+  roundRect(ctx, x, y, w, h, 24);
+  ctx.fillStyle = `rgba(7,8,12,${alpha})`;
+  ctx.fill();
+  ctx.strokeStyle = rgba(accent, 0.22);
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function drawDivider(ctx, x, y, h) {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y + h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
 /**
- * Render a compact, photo-led FiveM status card as a PNG.
- * `/status-banner` supplies the hero photo; otherwise the Cfx icon is used,
- * and if that fails a canvas-only cinematic backdrop is drawn.
+ * Render the uploaded status artwork as a live PNG.
+ * The image is the permanent backdrop; values are redrawn on every refresh so
+ * players, uptime, access, join code and last-seen stay realtime.
  */
 async function buildStatusCard({ status, bannerUrl = '' }) {
   const accent = status.online ? '#C3AE68' : '#D86A5A';
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext('2d');
 
-  const customBanner = /^https?:\/\/\S+$/i.test(String(bannerUrl || '').trim());
-  const iconUrl = `https://frontend.cfx-services.net/api/servers/icon/${encodeURIComponent(
-    status.code
-  )}/0.png`;
-  const photo = await loadRemoteImage(
-    customBanner ? String(bannerUrl).trim() : iconUrl
-  );
-
-  if (photo) {
-    drawCover(ctx, photo, 0, 0, W, H);
-    const shade = ctx.createLinearGradient(0, 0, W, H);
-    shade.addColorStop(0, 'rgba(8,7,4,0.94)');
-    shade.addColorStop(0.48, 'rgba(8,7,4,0.74)');
-    shade.addColorStop(1, 'rgba(8,7,4,0.48)');
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, 0, W, H);
+  const template = await loadTemplate();
+  if (template) {
+    drawCover(ctx, template, 0, 0, W, H);
   } else {
-    drawBackdrop(ctx, accent);
+    const iconUrl = `https://frontend.cfx-services.net/api/servers/icon/${encodeURIComponent(
+      status.code
+    )}/0.png`;
+    const photo = await loadRemoteImage(
+      /^https?:\/\/\S+$/i.test(String(bannerUrl || '').trim())
+        ? String(bannerUrl).trim()
+        : iconUrl
+    );
+    if (photo) {
+      drawCover(ctx, photo, 0, 0, W, H);
+      const shade = ctx.createLinearGradient(0, 0, W, H);
+      shade.addColorStop(0, 'rgba(8,7,4,0.94)');
+      shade.addColorStop(0.48, 'rgba(8,7,4,0.74)');
+      shade.addColorStop(1, 'rgba(8,7,4,0.48)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      drawBackdrop(ctx, accent);
+    }
+    drawVignette(ctx);
   }
-  drawVignette(ctx);
-
-  // Thin rail + restrained frame.
-  ctx.fillStyle = accent;
-  ctx.fillRect(0, 0, 10, H);
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(18, 18, W - 36, H - 36);
 
   ctx.textBaseline = 'middle';
 
-  ctx.direction = 'ltr';
-  ctx.textAlign = 'left';
-  ctx.font = `bold 19px ${FONT}`;
-  ctx.fillStyle = rgba(accent, 0.95);
-  ctx.fillText('N O R T H   D I S T R I C T', 66, 74);
-
+  // Status pill over the artwork's top-right badge.
   const state = status.online ? 'אונליין' : 'אופליין';
-  ctx.font = `bold 26px ${FONT}`;
-  const pillW = Math.max(158, ctx.measureText(state).width + 78);
-  roundRect(ctx, W - 66 - pillW, 48, pillW, 54, 27);
-  ctx.fillStyle = 'rgba(8,12,20,0.72)';
+  ctx.font = `bold 24px ${FONT}`;
+  const pillW = Math.max(142, ctx.measureText(state).width + 68);
+  roundRect(ctx, W - 66 - pillW, 28, pillW, 54, 27);
+  ctx.fillStyle = 'rgba(7,8,12,0.88)';
   ctx.fill();
   ctx.strokeStyle = rgba(accent, 0.55);
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(W - 66 - pillW + 30, 75, 8, 0, Math.PI * 2);
+  ctx.arc(W - 66 - pillW + 30, 55, 8, 0, Math.PI * 2);
   ctx.fillStyle = accent;
   ctx.fill();
   ctx.direction = 'rtl';
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(state, W - 86, 76);
+  ctx.fillText(state, W - 88, 56);
 
-  ctx.font = `bold 58px ${FONT}`;
-  ctx.fillStyle = '#ffffff';
-  const displayName = /new life/i.test(status.name || '')
-    ? 'North District'
-    : status.name || 'North District';
-  ctx.fillText(shorten(displayName, 28), W - 66, 186);
-
+  // Join link stays derived from the live FiveM response.
   const visibleLink = `cfx.re/join/${status.code}`;
   ctx.direction = 'ltr';
   ctx.textAlign = 'right';
-  ctx.font = `bold 27px ${FONT}`;
-  const linkW = Math.max(330, ctx.measureText(visibleLink).width + 52);
-  roundRect(ctx, W - 66 - linkW, 232, linkW, 56, 18);
-  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  ctx.font = `bold 25px ${FONT}`;
+  const linkW = Math.max(320, ctx.measureText(visibleLink).width + 52);
+  roundRect(ctx, W - 66 - linkW, 268, linkW, 58, 18);
+  ctx.fillStyle = 'rgba(7,8,12,0.88)';
   ctx.fill();
-  ctx.strokeStyle = rgba(accent, 0.5);
+  ctx.strokeStyle = rgba(accent, 0.48);
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.fillStyle = '#f4e4b8';
-  ctx.fillText(visibleLink, W - 92, 260);
+  ctx.fillText(visibleLink, W - 92, 297);
 
-  // Three cells only — short labels, no map/mode clutter.
-  roundRect(ctx, 66, 328, W - 132, 232, 26);
-  ctx.fillStyle = 'rgba(6,10,18,0.70)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.10)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  const divider = (x) => {
-    ctx.beginPath();
-    ctx.moveTo(x, 354);
-    ctx.lineTo(x, 534);
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.stroke();
-  };
-  divider(740);
-  divider(400);
+  // Cover the baked metric row and redraw it from live data.
+  drawPanel(ctx, 66, 365, W - 132, 150, accent, 0.92);
+  drawDivider(ctx, 400, 390, 100);
+  drawDivider(ctx, 740, 390, 100);
 
   ctx.direction = 'rtl';
   ctx.textAlign = 'right';
 
-  ctx.font = `22px ${FONT}`;
+  ctx.font = `21px ${FONT}`;
   ctx.fillStyle = '#b7a98a';
-  ctx.fillText('שחקנים', 1090, 378);
-  ctx.font = `bold 44px ${FONT}`;
+  ctx.fillText('שחקנים', 1090, 400);
+  ctx.font = `bold 42px ${FONT}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(status.online ? `${status.players} / ${status.maxPlayers || '—'}` : '—', 1090, 432);
-  drawPlayerBar(ctx, 1090, 478, status.players || 0, status.maxPlayers || 0, accent);
+  ctx.fillText(status.online ? `${status.players} / ${status.maxPlayers || '—'}` : '—', 1090, 450);
+  drawPlayerBar(ctx, 1090, 480, status.players || 0, status.maxPlayers || 0, accent);
 
-  ctx.font = `22px ${FONT}`;
+  ctx.font = `21px ${FONT}`;
   ctx.fillStyle = '#b7a98a';
-  ctx.fillText('גישה', 700, 378);
-  ctx.font = `bold 30px ${FONT}`;
+  ctx.fillText('גישה', 700, 400);
+  ctx.font = `bold 27px ${FONT}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(statusAccessText(status), 700, 434);
+  ctx.fillText(statusAccessText(status), 700, 450);
 
-  ctx.font = `22px ${FONT}`;
+  ctx.font = `21px ${FONT}`;
   ctx.fillStyle = '#b7a98a';
-  ctx.fillText('זמן פעילות', 360, 378);
-  ctx.font = `bold 34px ${FONT}`;
+  ctx.fillText('זמן פעילות', 360, 400);
+  ctx.font = `bold 32px ${FONT}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(status.online ? compactUptime(status.uptimeMs) : '—', 360, 434);
+  ctx.fillText(status.online ? compactUptime(status.uptimeMs) : '—', 360, 450);
 
-  ctx.font = `20px ${FONT}`;
-  ctx.fillStyle = '#9c8e70';
-  ctx.fillText(`נראה לאחרונה · ${shortRelative(status.lastSeenMs)}`, W - 66, 610);
+  // Cover the baked footer and redraw code / last-seen.
+  drawPanel(ctx, 66, 590, W - 132, 55, accent, 0.82);
+  ctx.direction = 'rtl';
+  ctx.textAlign = 'right';
+  ctx.font = `18px ${FONT}`;
+  ctx.fillStyle = '#b7a98a';
+  ctx.fillText(`נראה לאחרונה · ${shortRelative(status.lastSeenMs)}`, W - 92, 618);
 
   ctx.direction = 'ltr';
   ctx.textAlign = 'left';
   ctx.font = `bold 18px ${FONT}`;
-  ctx.fillStyle = rgba(accent, 0.85);
-  ctx.fillText(`• ${status.code}`, 66, 610);
+  ctx.fillStyle = rgba(accent, 0.9);
+  ctx.fillText(`• ${status.code}`, 92, 618);
 
   return canvas.toBuffer('image/png');
 }
