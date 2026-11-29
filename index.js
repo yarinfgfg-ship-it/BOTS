@@ -2693,7 +2693,7 @@ oauthServer.start(async (user, guildId) => {
     const guilds = [...client.guilds.cache.values()];
     await Promise.all(
       guilds.map((guild) =>
-        refreshStatusCard(guild, true).catch((err) => {
+        refreshStatusCard(guild).catch((err) => {
           statusDebug.lastError = `${guild.id}: ${err.message}`;
           return false;
         })

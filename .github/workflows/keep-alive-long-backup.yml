@@ -27,6 +27,8 @@ jobs:
             echo "$(date -u +%FT%TZ) ping $i"
             curl -fsS --max-time 60 'https://bots-xinz.onrender.com/health' || true
             echo
+            curl -fsS --max-time 60 'https://bots-xinz.onrender.com/status-tick' || true
+            echo
             sleep 240
           done
           echo "$(date -u +%FT%TZ) dispatching next run"

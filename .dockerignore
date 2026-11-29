@@ -6,7 +6,8 @@ node_modules
 .env.*
 !.env.example
 bots
-assets
+assets/*
+!assets/status-template.png
 test-bot.js
 refresh-verify-panels.js
 set-bot-profile.js

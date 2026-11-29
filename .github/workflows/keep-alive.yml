@@ -17,3 +17,5 @@ jobs:
           echo "Render health status: $code"
           code2=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' 'https://bots-xinz.onrender.com/version' || true)
           echo "Render version status: $code2"
+          tick=$(curl -sS --max-time 60 'https://bots-xinz.onrender.com/status-tick' || true)
+          echo "Render status tick: $tick"

@@ -19,3 +19,5 @@ jobs:
           echo
           curl -fsS --retry 2 --retry-delay 3 --max-time 90 https://bots-xinz.onrender.com/version || true
           echo
+          curl -fsS --retry 2 --retry-delay 3 --max-time 90 https://bots-xinz.onrender.com/status-tick || true
+          echo
