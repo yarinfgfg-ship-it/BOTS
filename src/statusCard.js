@@ -15,7 +15,10 @@ try {
 
 const W = 1200;
 const H = 675;
-const TEMPLATE_FILE = path.join(__dirname, 'assets', 'status-template.png');
+const TEMPLATE_FILES = [
+  path.join(__dirname, '..', 'assets', 'status-template.png'),
+  path.join(__dirname, 'assets', 'status-template.png'),
+];
 let templateCache;
 
 function rgba(hex, alpha) {
@@ -81,10 +84,14 @@ async function loadRemoteImage(url, timeoutMs = 6000) {
 
 async function loadTemplate() {
   if (templateCache !== undefined) return templateCache;
-  try {
-    templateCache = await loadImage(fs.readFileSync(TEMPLATE_FILE));
-  } catch {
-    templateCache = null;
+  templateCache = null;
+  for (const file of TEMPLATE_FILES) {
+    try {
+      templateCache = await loadImage(fs.readFileSync(file));
+      break;
+    } catch {
+      /* try the next candidate */
+    }
   }
   return templateCache;
 }
