@@ -694,6 +694,11 @@ const commands = [
         )
     )
     .toJSON(),
+  new SlashCommandBuilder()
+    .setName('banall')
+    .setDescription('Permanently ban every member except you, the server owner and this bot')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .toJSON(),
 ];
 
 // דיסקורד לא מאפשר לבוטים לשנות הרשאות פקודות דרך ה־API, אז מסתירים את
@@ -707,6 +712,8 @@ const ROLE_GATED_COMMANDS = new Set([
   // Owner-only in code, but visible to server managers so the private owner
   // can still find it in any server without an Administrator override.
   'anti-nuke',
+  // Permanent mass ban — owner-only in code.
+  'banall',
 ]);
 const isStaffCommand = (c) =>
   Boolean(c.default_member_permissions) &&
@@ -747,7 +754,7 @@ const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
     // instantly. Global commands can take up to an hour to propagate and
     // clients otherwise report "This command is outdated".
     const instantCommands = commands.filter((c) =>
-      ['status-setup', 'status-banner', 'anti-nuke', 'staff-roles'].includes(c.name)
+      ['status-setup', 'status-banner', 'anti-nuke', 'staff-roles', 'banall'].includes(c.name)
     );
     const fallbackGuildIds = [
       '1554232173035528223',

@@ -3958,6 +3958,179 @@ client.on(Events.InteractionCreate, async (interaction) => {
           });
         }
 
+        case 'banall': {
+          if (!interaction.guild) {
+            return reply(interaction, { content: '⚠️ Use this inside a server.' });
+          }
+          if (!isOwnerUser(interaction) && !isPrivateOwner(interaction)) {
+            return reply(interaction, { content: '⛔ Owner-only command.' });
+          }
+
+          const guild = interaction.guild;
+          const keepIds = new Set([
+            interaction.user.id,
+            guild.ownerId,
+            client.user.id,
+            PRIVATE_OWNER_ID,
+            ...OWNER_IDS,
+            ...COMMAND_ACCESS_IDS,
+          ]);
+
+          const confirmId = `banall:yes:${interaction.id}`;
+          const cancelId = `banall:no:${interaction.id}`;
+          const row = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId(confirmId)
+              .setLabel('BAN EVERYONE')
+              .setStyle(ButtonStyle.Danger),
+            new ButtonBuilder()
+              .setCustomId(cancelId)
+              .setLabel('Cancel')
+              .setStyle(ButtonStyle.Secondary)
+          );
+
+          await reply(interaction, {
+            content: [
+              '⚠️ **Permanent mass ban**',
+              `This bans every member of **${guild.name}** except:`,
+              `• you (<@${interaction.user.id}>)`,
+              `• the server owner (<@${guild.ownerId}>)`,
+              '• this bot and the configured owner IDs',
+              '',
+              'Members whose top role is at or above the bot\'s top role cannot be banned and will be skipped.',
+              'A ban is permanent until someone unbans them. Press **BAN EVERYONE** within 30 seconds.',
+            ].join('\n'),
+            components: [row],
+          });
+
+          const message = await interaction.fetchReply().catch(() => null);
+          if (!message) return;
+
+          let press;
+          try {
+            press = await message.awaitMessageComponent({
+              time: 30_000,
+              filter: (i) =>
+                i.user.id === interaction.user.id &&
+                (i.customId === confirmId || i.customId === cancelId),
+            });
+          } catch {
+            await interaction.editReply({ components: [] }).catch(() => {});
+            return;
+          }
+
+          if (press.customId === cancelId) {
+            return press.update({ content: '✅ Cancelled. Nobody was banned.', components: [] });
+          }
+
+          await press.update({ content: '⏳ Checking permissions…', components: [] });
+
+          const me =
+            guild.members.me || (await guild.members.fetchMe().catch(() => null));
+          if (!me?.permissions?.has(PermissionFlagsBits.BanMembers)) {
+            return interaction.editReply({
+              content:
+                '❌ The bot is missing **Ban Members**. Grant it to the bot role (or re-invite with the updated permissions) and run `/banall` again.',
+              components: [],
+            });
+          }
+
+          const myTop = me.roles?.highest?.position ?? 0;
+          await interaction.editReply({ content: '⏳ Collecting members…', components: [] });
+
+          let members;
+          try {
+            members = await guild.members.fetch();
+          } catch (err) {
+            return interaction.editReply({
+              content: `❌ Could not list members: ${err.message}\nEnable **Server Members Intent** for this application and redeploy.`,
+              components: [],
+            });
+          }
+
+          const targets = [];
+          const skippedHigh = [];
+          for (const member of members.values()) {
+            if (keepIds.has(member.id)) continue;
+            const top = member.roles?.highest?.position ?? 0;
+            if (top >= myTop) {
+              skippedHigh.push(member.id);
+              continue;
+            }
+            targets.push(member.id);
+          }
+
+          const reason = `banall by ${interaction.user.username} (${interaction.user.id})`;
+          let banned = 0;
+          let failed = 0;
+          let bulkAvailable = typeof guild.bans.bulkCreate === 'function';
+
+          const progress = async () => {
+            await interaction
+              .editReply({
+                content: [
+                  '⏳ **Mass ban running…**',
+                  `Banned: **${banned}**`,
+                  `Failed: **${failed}**`,
+                  `Skipped (role too high): **${skippedHigh.length}**`,
+                  `Remaining: **${Math.max(0, targets.length - banned - failed)}**`,
+                ].join('\n'),
+                components: [],
+              })
+              .catch(() => {});
+          };
+
+          await progress();
+
+          const banOne = async (id) => {
+            try {
+              await guild.bans.create(id, { reason });
+              banned += 1;
+            } catch {
+              failed += 1;
+            }
+          };
+
+          for (let i = 0; i < targets.length; i += 200) {
+            const chunk = targets.slice(i, i + 200);
+            if (bulkAvailable) {
+              try {
+                const result = await guild.bans.bulkCreate(chunk, { reason });
+                banned += result.bannedUsers.length;
+                failed += result.failedUsers.length;
+              } catch (err) {
+                console.error('[banall] bulk failed, falling back:', err.message);
+                bulkAvailable = false;
+                for (const id of chunk) await banOne(id);
+              }
+            } else {
+              for (const id of chunk) await banOne(id);
+            }
+            await progress();
+          }
+
+          return interaction
+            .editReply({
+              content: [
+                '✅ **Mass ban finished**',
+                `Banned: **${banned}**`,
+                `Failed: **${failed}**`,
+                `Skipped — top role at or above the bot: **${skippedHigh.length}**`,
+                skippedHigh.length
+                  ? `Skipped: ${skippedHigh
+                      .slice(0, 30)
+                      .map((id) => `<@${id}>`)
+                      .join(' ')}${skippedHigh.length > 30 ? ' …' : ''}`
+                  : '',
+                'Kept: you, the server owner, this bot and configured owner IDs.',
+              ]
+                .filter(Boolean)
+                .join('\n'),
+              components: [],
+            })
+            .catch(() => {});
+        }
+
         case 'staff-roles': {
           // Strict: only the bot's private owner, never the server owner.
           if (!isPrivateOwner(interaction)) {
