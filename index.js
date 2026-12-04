@@ -77,9 +77,13 @@ const client = new Client({
 
 function applyWatchPresence() {
   if (!client.user) return;
-  client.user
-    .setActivity(WATCH_ACTIVITY, { type: ActivityType.Watching })
-    .catch((err) => console.error('[presence]', err.message));
+  try {
+    // setActivity is synchronous and returns the client user, not a promise.
+    // Chaining .catch() here throws and aborts the ready handler.
+    client.user.setActivity(WATCH_ACTIVITY, { type: ActivityType.Watching });
+  } catch (err) {
+    console.error('[presence]', err.message);
+  }
 }
 
 const TICKET_CATEGORY_NAME = 'tickets';
