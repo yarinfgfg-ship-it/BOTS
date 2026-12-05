@@ -131,7 +131,7 @@ function start(onAuthorized, hooks = {}) {
     // Build marker — lets us confirm which version the host is running.
     if (url.pathname === '/version') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-      return res.end('visual-v65-2026-11-29');
+      return res.end('visual-v66-2026-11-29');
     }
 
     // Diagnostic view of the live Discord client and status refresh loop.
