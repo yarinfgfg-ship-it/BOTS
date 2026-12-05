@@ -45,10 +45,10 @@ const levels = require('./src/levels');
 const {
   DEFAULT_STATUS_CODE,
   getServerStatus,
+  buildStatusEmbed,
   buildStatusComponents,
   joinLink,
 } = require('./src/serverStatus');
-const { buildStatusCard } = require('./src/statusCard');
 const antiNuke = require('./src/antiNuke');
 const {
   ensureVerifyRole,
@@ -191,10 +191,6 @@ function statusSignature(status, bannerUrl = '') {
   ]);
 }
 
-function statusAttachment(buffer) {
-  return new AttachmentBuilder(buffer, { name: 'status-card.png' });
-}
-
 function isStatusCardMessage(message) {
   const attachments = message.attachments?.values?.()
     ? [...message.attachments.values()]
@@ -310,9 +306,8 @@ async function createStatusCard(guild) {
 
   const cfg = configFor(guild.id);
   const status = await getServerStatus(cfg.statusCode || DEFAULT_STATUS_CODE);
-  const image = await buildStatusCard({ status, bannerUrl: cfg.statusBannerUrl });
   const sent = await channel.send({
-    files: [statusAttachment(image)],
+    embeds: [buildStatusEmbed(status)],
     components: [buildStatusComponents(status.code)],
   });
   guildConfig.set(guild.id, {
@@ -340,11 +335,10 @@ async function refreshStatusCard(guild, force = false) {
     return false;
   }
 
-  const image = await buildStatusCard({ status, bannerUrl: cfg.statusBannerUrl });
   try {
     await stored.message.edit({
-      embeds: [],
-      files: [statusAttachment(image)],
+      embeds: [buildStatusEmbed(status)],
+      files: [],
       attachments: [],
       components: [buildStatusComponents(status.code)],
     });
@@ -2913,18 +2907,17 @@ client.on(Events.InteractionCreate, async (interaction) => {
           const bannerUrl = interaction.guild
             ? configFor(interaction.guild.id).statusBannerUrl
             : '';
-          const image = await buildStatusCard({ status, bannerUrl });
           const components = [buildStatusComponents(status.code)];
           let sent = null;
           try {
             sent = await interaction.editReply({
-              files: [statusAttachment(image)],
+              embeds: [buildStatusEmbed(status)],
               components,
             });
           } catch (err) {
             console.error('[status-setup] edit reply:', err.message);
             sent = await interaction
-              .followUp({ files: [statusAttachment(image)], components })
+              .followUp({ embeds: [buildStatusEmbed(status)], components })
               .catch(() => null);
           }
           if (sent?.id && interaction.guild) {
@@ -2953,29 +2946,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
             });
           }
 
-          const raw = interaction.options.getString('url');
-          if (!raw) {
-            await rememberStatusBanner(interaction.guild, null, interaction.channel);
-            const updated = await refreshStatusCard(interaction.guild, true);
-            return reply(interaction, {
-              content: updated
-                ? '✅ הבאנר הוסר והכרטיס עודכן.'
-                : '✅ הבאנר הוסר. הריצו `/status-setup` כדי ליצור כרטיס חדש.',
-            });
-          }
-
-          const url = raw.trim();
-          if (!/^https?:\/\/\S+$/i.test(url)) {
-            return reply(interaction, {
-              content: '⚠️ צריך קישור תמונה שמתחיל ב־`http://` או `https://`.',
-            });
-          }
-          await rememberStatusBanner(interaction.guild, url, interaction.channel);
-          const updated = await refreshStatusCard(interaction.guild, true);
+          // The status card is text-only now. The banner option is kept so the
+          // command still exists, but no image is attached to the card.
           return reply(interaction, {
-            content: updated
-              ? '✅ הבאנר עודכן בכרטיס הסטטוס.'
-              : '✅ הבאנר נשמר. הריצו `/status-setup` כדי ליצור כרטיס חדש.',
+            content: 'ℹ️ כרטיס הסטטוס הוא טקסט בלבד כעת — אין תמונת באנר.',
+            ephemeral: true,
           });
         }
 
