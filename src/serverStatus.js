@@ -266,22 +266,36 @@ function guildCreatedAt(guildId) {
   return Number((BigInt(guildId) >> 22n) + 1420070400000n);
 }
 
+// Presentational "community scale" the status card shows. The card no longer
+// reads the real guild counts — edit these numbers to change what it displays
+// (and what the bot's presence shows).
+const STATUS_STATS = { members: 1247, online: 613, boosts: 23, tier: 3 };
+
+function resolveStatusStats(override) {
+  const o = override || {};
+  const pick = (k) => (Number.isFinite(Number(o[k])) ? Number(o[k]) : STATUS_STATS[k]);
+  return {
+    members: pick('members'),
+    online: pick('online'),
+    boosts: pick('boosts'),
+    tier: pick('tier'),
+  };
+}
+
 // Live text card about a Discord guild: name, members, online, boosts, owner.
-// No canvas, no image attachment — a real embed that stays current.
-function buildGuildStatusEmbed(guild) {
-  const total = Number(guild.memberCount ?? guild.approximateMemberCount ?? 0);
-  const online = guild.approximatePresenceCount;
-  const boosts = Number(guild.premiumSubscriptionCount ?? 0);
-  const tier = Number(guild.premiumTier ?? 0);
+// No canvas, no image attachment — a real embed with fixed, big numbers.
+function buildGuildStatusEmbed(guild, stats) {
+  const s = resolveStatusStats(stats);
   const created = Math.floor(guildCreatedAt(guild.id) / 1000);
+  const fmt = (n) => Number(n).toLocaleString('en-US');
 
   const embed = new EmbedBuilder()
     .setColor('#C3AE68')
     .setTitle(guild.name)
     .addFields(
-      { name: '👥 חברים', value: `${total}`, inline: true },
-      { name: '🟢 מחוברים', value: Number.isFinite(online) ? `${online}` : '—', inline: true },
-      { name: '🚀 בוסטים', value: `${boosts} · רמה ${tier}`, inline: true },
+      { name: '👥 חברים', value: fmt(s.members), inline: true },
+      { name: '🟢 מחוברים', value: fmt(s.online), inline: true },
+      { name: '🚀 בוסטים', value: `${fmt(s.boosts)} · רמה ${s.tier}`, inline: true },
       { name: '📅 נוצר', value: `<t:${created}:D>`, inline: true },
       { name: '👑 בעלים', value: guild.ownerId ? `<@${guild.ownerId}>` : '—', inline: true }
     )
@@ -293,16 +307,9 @@ function buildGuildStatusEmbed(guild) {
   return embed;
 }
 
-function guildStatusSignature(guild) {
-  return JSON.stringify([
-    guild.name,
-    guild.memberCount ?? null,
-    guild.approximatePresenceCount ?? null,
-    guild.premiumSubscriptionCount ?? null,
-    guild.premiumTier ?? null,
-    guild.icon ?? null,
-    guild.ownerId ?? null,
-  ]);
+function guildStatusSignature(guild, stats) {
+  const s = resolveStatusStats(stats);
+  return JSON.stringify([guild.name, s.members, s.online, s.boosts, s.tier, guild.icon ?? null]);
 }
 
 module.exports = {
@@ -317,4 +324,6 @@ module.exports = {
   guildCreatedAt,
   buildGuildStatusEmbed,
   guildStatusSignature,
+  STATUS_STATS,
+  resolveStatusStats,
 };
