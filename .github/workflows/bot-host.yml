@@ -1,9 +1,12 @@
 name: Bot host
 
 # Runs the main Discord bot (GangsWarIL | Server Bot) on GitHub Actions so the
-# bot stays online 24/7 with no local PC. Each run holds the gateway for ~5h40m,
+# bot stays online 24/7 with no local PC. Each run holds the gateway for ~5h35m,
 # persists its data folder through the Actions cache, then dispatches the next
 # run. public repo -> Actions minutes are free.
+#
+# The "Wait for gateway login" step is the early health signal: its conclusion
+# stays success only when the bot actually logged in to Discord.
 on:
   workflow_dispatch:
   schedule:
@@ -51,12 +54,41 @@ jobs:
           mkdir -p data
           for f in *.json; do [ -e "data/$f" ] || cp "$f" "data/$f"; done
 
-      - name: Run bot (holds gateway ~5h40m)
+      - name: Start bot in background
         env:
           DATA_DIR: ${{ github.workspace }}/data
           PORT: '3000'
         run: |
-          timeout -k 30 20500 node index.js || true
+          nohup node index.js > bot.out 2>&1 &
+          echo $! > bot.pid
+          sleep 2
+          echo "bot pid=$(cat bot.pid)"
+
+      - name: Wait for gateway login
+        run: |
+          for i in $(seq 1 36); do
+            if grep -q "Logged in as" bot.out; then
+              echo "CONNECTED: $(grep 'Logged in as' bot.out | head -1)"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::gateway did not log in within 3 minutes"
+          tail -n 80 bot.out
+          exit 1
+
+      - name: Hold gateway (~5h35m)
+        if: success()
+        run: |
+          pid=$(cat bot.pid)
+          end=$(( $(date +%s) + 20100 ))
+          while kill -0 "$pid" 2>/dev/null; do
+            [ "$(date +%s)" -ge "$end" ] && break
+            sleep 60
+          done
+          kill "$pid" 2>/dev/null || true
+          sleep 5
+          echo "held; bot stopped"
 
       - name: Dispatch next run
         if: always()
