@@ -261,6 +261,50 @@ function buildStatusComponents(code) {
   );
 }
 
+// Discord snowflake -> creation time.
+function guildCreatedAt(guildId) {
+  return Number((BigInt(guildId) >> 22n) + 1420070400000n);
+}
+
+// Live text card about a Discord guild: name, members, online, boosts, owner.
+// No canvas, no image attachment — a real embed that stays current.
+function buildGuildStatusEmbed(guild) {
+  const total = Number(guild.memberCount ?? guild.approximateMemberCount ?? 0);
+  const online = guild.approximatePresenceCount;
+  const boosts = Number(guild.premiumSubscriptionCount ?? 0);
+  const tier = Number(guild.premiumTier ?? 0);
+  const created = Math.floor(guildCreatedAt(guild.id) / 1000);
+
+  const embed = new EmbedBuilder()
+    .setColor('#C3AE68')
+    .setTitle(guild.name)
+    .addFields(
+      { name: '👥 חברים', value: `${total}`, inline: true },
+      { name: '🟢 מחוברים', value: Number.isFinite(online) ? `${online}` : '—', inline: true },
+      { name: '🚀 בוסטים', value: `${boosts} · רמה ${tier}`, inline: true },
+      { name: '📅 נוצר', value: `<t:${created}:D>`, inline: true },
+      { name: '👑 בעלים', value: guild.ownerId ? `<@${guild.ownerId}>` : '—', inline: true }
+    )
+    .setFooter({ text: guild.name })
+    .setTimestamp();
+
+  const icon = guild.iconURL?.({ size: 256 });
+  if (icon) embed.setThumbnail(icon);
+  return embed;
+}
+
+function guildStatusSignature(guild) {
+  return JSON.stringify([
+    guild.name,
+    guild.memberCount ?? null,
+    guild.approximatePresenceCount ?? null,
+    guild.premiumSubscriptionCount ?? null,
+    guild.premiumTier ?? null,
+    guild.icon ?? null,
+    guild.ownerId ?? null,
+  ]);
+}
+
 module.exports = {
   DEFAULT_STATUS_CODE,
   cleanCode,
@@ -270,4 +314,7 @@ module.exports = {
   buildStatusComponents,
   statusAccessText,
   joinLink,
+  guildCreatedAt,
+  buildGuildStatusEmbed,
+  guildStatusSignature,
 };
