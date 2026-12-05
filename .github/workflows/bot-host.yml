@@ -1,0 +1,68 @@
+name: Bot host
+
+# Runs the main Discord bot (GangsWarIL | Server Bot) on GitHub Actions so the
+# bot stays online 24/7 with no local PC. Each run holds the gateway for ~5h40m,
+# persists its data folder through the Actions cache, then dispatches the next
+# run. public repo -> Actions minutes are free.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */6 * * *'
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: bot-host
+  cancel-in-progress: false
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Restore bot data folder
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: bot-data-${{ github.run_id }}
+          restore-keys: |
+            bot-data-
+
+      - name: Install dependencies
+        run: npm ci --omit=dev
+
+      - name: Write .env from secret
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: printf '%s\n' "$ENV_FILE" > .env
+
+      - name: Seed first-run data
+        run: |
+          mkdir -p data
+          for f in *.json; do [ -e "data/$f" ] || cp "$f" "data/$f"; done
+
+      - name: Run bot (holds gateway ~5h40m)
+        env:
+          DATA_DIR: ${{ github.workspace }}/data
+          PORT: '3000'
+        run: |
+          timeout -k 30 20500 node index.js || true
+
+      - name: Dispatch next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --method POST -H 'Accept: application/vnd.github+json' \
+            "/repos/${{ github.repository }}/actions/workflows/bot-host.yml/dispatches" \
+            -f ref=main
