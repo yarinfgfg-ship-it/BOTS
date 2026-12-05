@@ -64,7 +64,7 @@ if (process.env.ENABLE_MEMBERS_INTENT === 'true') {
   intents.push(GatewayIntentBits.GuildMembers);
 }
 
-const WATCH_ACTIVITY = 'North District';
+const WATCH_ACTIVITY = 'GangsWarIL';
 
 const client = new Client({
   intents,
