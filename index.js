@@ -44,10 +44,9 @@ const {
 const levels = require('./src/levels');
 const {
   DEFAULT_STATUS_CODE,
-  getServerStatus,
-  buildStatusEmbed,
-  buildStatusComponents,
   joinLink,
+  buildGuildStatusEmbed,
+  guildStatusSignature,
 } = require('./src/serverStatus');
 const antiNuke = require('./src/antiNuke');
 const {
@@ -66,6 +65,10 @@ if (process.env.ENABLE_MEMBERS_INTENT === 'true') {
 
 const WATCH_ACTIVITY = 'GangsWarIL';
 
+// The community server the bot's status is about — the one the operator made.
+const STATUS_GUILD_ID = '1578548067886440539';
+const STATUS_GUILD_NAME_RE = /gangs?war/i;
+
 const client = new Client({
   intents,
   partials: [Partials.Message, Partials.Channel],
@@ -75,12 +78,44 @@ const client = new Client({
   },
 });
 
-function applyWatchPresence() {
+// "Watching <server> · <online>/<total>" — the bot's status, about that server.
+async function presenceActivityName() {
+  try {
+    const guild =
+      client.guilds.cache.get(STATUS_GUILD_ID) ||
+      client.guilds.cache.find((g) => STATUS_GUILD_NAME_RE.test(g.name)) ||
+      (await client.guilds.fetch(STATUS_GUILD_ID).catch(() => null));
+    if (!guild) return WATCH_ACTIVITY;
+
+    let online = guild.approximatePresenceCount;
+    let total = guild.memberCount;
+    if (!Number.isFinite(online) || !Number.isFinite(total)) {
+      const full = await client.guilds
+        .fetch({ guild: guild.id, withCounts: true, force: true })
+        .catch(() => null);
+      if (full) {
+        online = full.approximatePresenceCount ?? online;
+        total = full.memberCount ?? total;
+      }
+    }
+    const suffix =
+      Number.isFinite(online) && Number.isFinite(total)
+        ? ` · ${online}/${total}`
+        : Number.isFinite(total)
+          ? ` · ${total}`
+          : '';
+    return `${guild.name}${suffix}`;
+  } catch {
+    return WATCH_ACTIVITY;
+  }
+}
+
+async function applyWatchPresence() {
   if (!client.user) return;
   try {
     // setActivity is synchronous and returns the client user, not a promise.
-    // Chaining .catch() here throws and aborts the ready handler.
-    client.user.setActivity(WATCH_ACTIVITY, { type: ActivityType.Watching });
+    const name = await presenceActivityName();
+    client.user.setActivity(name, { type: ActivityType.Watching });
   } catch (err) {
     console.error('[presence]', err.message);
   }
@@ -178,24 +213,20 @@ const statusDebug = {
   readyAt: null,
 };
 
-function statusSignature(status, bannerUrl = '') {
-  return JSON.stringify([
-    status.online,
-    status.name,
-    status.players,
-    status.maxPlayers,
-    status.adminOnly,
-    Math.floor((status.uptimeMs || 0) / 60_000),
-    status.lastSeenMs ? Math.floor(status.lastSeenMs / 60_000) : null,
-    bannerUrl || '',
-  ]);
-}
-
 function isStatusCardMessage(message) {
   const attachments = message.attachments?.values?.()
     ? [...message.attachments.values()]
     : message.attachments || [];
   if (attachments.some((a) => a.name === 'status-card.png')) return true;
+
+  // The current server-status embed is identified by its member field.
+  if (
+    (message.embeds || []).some((e) =>
+      (e.fields || []).some((f) => f.name === '👥 חברים')
+    )
+  ) {
+    return true;
+  }
 
   const buttons = (message.components || []).flatMap((row) => row.components || []);
   if (
@@ -304,18 +335,16 @@ async function createStatusCard(guild) {
     }
   }
 
-  const cfg = configFor(guild.id);
-  const status = await getServerStatus(cfg.statusCode || DEFAULT_STATUS_CODE);
-  const sent = await channel.send({
-    embeds: [buildStatusEmbed(status)],
-    components: [buildStatusComponents(status.code)],
-  });
+  const full = await client.guilds
+    .fetch({ guild: guild.id, withCounts: true, force: true })
+    .catch(() => null);
+  const target = full || guild;
+  const sent = await channel.send({ embeds: [buildGuildStatusEmbed(target)] });
   guildConfig.set(guild.id, {
     statusChannelId: channel.id,
     statusMessageId: sent.id,
-    statusCode: cfg.statusCode || DEFAULT_STATUS_CODE,
   });
-  statusSignatures.set(sent.id, statusSignature(status, cfg.statusBannerUrl));
+  statusSignatures.set(sent.id, guildStatusSignature(target));
   statusDiscoveryDone.delete(guild.id);
   return true;
 }
@@ -326,9 +355,11 @@ async function refreshStatusCard(guild, force = false) {
   const stored = await findStoredStatusMessage(guild);
   if (!stored?.message?.edit) return createStatusCard(guild);
 
-  const cfg = configFor(guild.id);
-  const status = await getServerStatus(cfg.statusCode || DEFAULT_STATUS_CODE);
-  const signature = statusSignature(status, cfg.statusBannerUrl);
+  const full = await client.guilds
+    .fetch({ guild: guild.id, withCounts: true, force: true })
+    .catch(() => null);
+  const target = full || guild;
+  const signature = guildStatusSignature(target);
   if (!force && statusSignatures.get(stored.message.id) === signature) {
     statusDebug.skips += 1;
     statusDebug.lastSkip = new Date().toISOString();
@@ -337,10 +368,10 @@ async function refreshStatusCard(guild, force = false) {
 
   try {
     await stored.message.edit({
-      embeds: [buildStatusEmbed(status)],
+      embeds: [buildGuildStatusEmbed(target)],
       files: [],
       attachments: [],
-      components: [buildStatusComponents(status.code)],
+      components: [],
     });
     statusSignatures.set(stored.message.id, signature);
     statusDebug.edits += 1;
@@ -2898,35 +2929,32 @@ client.on(Events.InteractionCreate, async (interaction) => {
       switch (interaction.commandName) {
         case 'status-setup': {
           // Public reply — everyone in the channel can see the status card.
+          if (!interaction.guild) {
+            return reply(interaction, { content: '⚠️ אפשר להשתמש בזה רק בשרת.' });
+          }
           try {
             await interaction.deferReply();
           } catch {
             // Interaction may already be acknowledged.
           }
-          const status = await getServerStatus(DEFAULT_STATUS_CODE);
-          const bannerUrl = interaction.guild
-            ? configFor(interaction.guild.id).statusBannerUrl
-            : '';
-          const components = [buildStatusComponents(status.code)];
+          const target =
+            (await client.guilds
+              .fetch({ guild: interaction.guild.id, withCounts: true, force: true })
+              .catch(() => null)) || interaction.guild;
+          const embed = buildGuildStatusEmbed(target);
           let sent = null;
           try {
-            sent = await interaction.editReply({
-              embeds: [buildStatusEmbed(status)],
-              components,
-            });
+            sent = await interaction.editReply({ embeds: [embed] });
           } catch (err) {
             console.error('[status-setup] edit reply:', err.message);
-            sent = await interaction
-              .followUp({ embeds: [buildStatusEmbed(status)], components })
-              .catch(() => null);
+            sent = await interaction.followUp({ embeds: [embed] }).catch(() => null);
           }
-          if (sent?.id && interaction.guild) {
+          if (sent?.id) {
             guildConfig.set(interaction.guild.id, {
               statusChannelId: interaction.channel.id,
               statusMessageId: sent.id,
-              statusCode: DEFAULT_STATUS_CODE,
             });
-            statusSignatures.set(sent.id, statusSignature(status, bannerUrl));
+            statusSignatures.set(sent.id, guildStatusSignature(target));
             statusDiscoveryDone.delete(interaction.guild.id);
           }
           return;
