@@ -44,6 +44,7 @@ const {
 const levels = require('./src/levels');
 const {
   DEFAULT_STATUS_CODE,
+  getServerStatus,
   joinLink,
   buildGuildStatusEmbed,
   guildStatusSignature,
@@ -65,7 +66,7 @@ if (process.env.ENABLE_MEMBERS_INTENT === 'true') {
   intents.push(GatewayIntentBits.GuildMembers);
 }
 
-const WATCH_ACTIVITY = 'GangsWarIL';
+const WATCH_ACTIVITY = 'Israeli seriousWAR';
 
 // The community server the bot's status is about — the one the operator made.
 const STATUS_GUILD_ID = '1578548067886440539';
@@ -83,14 +84,15 @@ const client = new Client({
 // "Watching <server> · <online>/<total>" — the bot's status, about that server.
 async function presenceActivityName() {
   try {
-    const guild =
-      client.guilds.cache.get(STATUS_GUILD_ID) ||
-      client.guilds.cache.find((g) => STATUS_GUILD_NAME_RE.test(g.name)) ||
-      (await client.guilds.fetch(STATUS_GUILD_ID).catch(() => null));
-    if (!guild) return WATCH_ACTIVITY;
-    const s = resolveStatusStats();
-    const fmt = (n) => Number(n).toLocaleString('en-US');
-    return `${guild.name} · ${fmt(s.online)}/${fmt(s.members)}`;
+    // Watch the FiveM game server at cfx.re/join/<DEFAULT_STATUS_CODE>, not a
+    // Discord guild: name + live player count.
+    const status = await getServerStatus(DEFAULT_STATUS_CODE);
+    const name = status.name || WATCH_ACTIVITY;
+    if (!status.online) return `${name} · אופליין`;
+    const counts = status.maxPlayers
+      ? `${status.players}/${status.maxPlayers}`
+      : String(status.players);
+    return `${name} · ${counts}`;
   } catch {
     return WATCH_ACTIVITY;
   }
