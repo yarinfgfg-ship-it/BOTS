@@ -2851,43 +2851,7 @@ function welcomeComponents(guild) {
 // Build the welcome message (card + embed + links) for a user. Shared by the
 // join handler and /test so the preview is identical to the real thing.
 async function buildWelcomePayload(guild, user, displayName) {
-  const gid = guild.id;
-  const saved = guildConfig.get(gid).welcomeCard || {};
-  const savedText = saved.text || {};
-  const vars = {
-    guild: guild.name,
-    count: guild.memberCount,
-    user: `@${displayName || user.globalName || user.username}`,
-    username: user.username,
-    date: welcomeStamp(),
-  };
-  // The card image draws raw text, so fill the {placeholders} here.
-  const cardText = {};
-  for (const key of ['greeting', 'hello', 'line1', 'line2', 'footer']) {
-    cardText[key] = fill(savedText[key] ?? config.welcomeCard[key] ?? '', vars);
-  }
-
-  let bannerBuffer;
-  if (saved.bannerFile) {
-    const p = path.join(storePath('welcome-banners'), path.basename(saved.bannerFile));
-    if (fs.existsSync(p)) bannerBuffer = fs.readFileSync(p);
-  }
-
-  let card = null;
-  try {
-    card = await buildWelcomeCard({
-      avatarUrl: user.displayAvatarURL({ size: 512, extension: 'png' }),
-      name: displayName || user.globalName || user.username,
-      guildName: guild.name,
-      memberCount: guild.memberCount,
-      guildIconUrl: guild.iconURL({ size: 256 }),
-      cardText,
-      bannerUrl: saved.bannerUrl || undefined,
-      bannerBuffer,
-    });
-  } catch (err) {
-    console.error('[welcome] card:', err.message);
-  }
+  // The welcome image is ONLY the member's photo — no card, no drawn text/logo.
 
   const member = await guild.members.fetch(user.id).catch(() => null);
   const joined = member?.joinedTimestamp
@@ -2913,13 +2877,12 @@ async function buildWelcomePayload(guild, user, displayName) {
     .setFooter({ text: guild.name })
     .setTimestamp();
 
-  if (card) embed.setImage('attachment://welcome.png');
-  else embed.setThumbnail(user.displayAvatarURL({ size: 128 }));
+  embed.setImage(user.displayAvatarURL({ size: 512, extension: 'png' }));
 
   return {
     content: `<@${user.id}>`,
     embed,
-    file: card ? new AttachmentBuilder(card, { name: 'welcome.png' }) : null,
+    file: null,
     components: welcomeComponents(guild),
   };
 }
