@@ -135,30 +135,34 @@ async function buildWelcomeCard({
 
   const text = (key, fallback) => plain(cardText[key] ?? fallback);
 
-  gradient(ctx, W, H, '#121216', '#202026');
+  // The whole card IS the member's photo — no picture inside a picture.
+  const hero = await loadSource(avatarUrl || bannerBuffer || bannerUrl || null);
+  if (hero) {
+    drawCover(ctx, hero, 0, 0, W, H);
+  } else {
+    gradient(ctx, W, H, '#121216', '#202026');
+  }
 
-  const cardX = 64;
+  // Dark scrim so the text reads; lighter at the bottom so the photo shows.
+  const scrim = ctx.createLinearGradient(0, 0, 0, H);
+  scrim.addColorStop(0, 'rgba(8,8,12,0.92)');
+  scrim.addColorStop(0.5, 'rgba(8,8,12,0.72)');
+  scrim.addColorStop(1, 'rgba(8,8,12,0.38)');
+  ctx.fillStyle = scrim;
+  ctx.fillRect(0, 0, W, H);
+
+  const cardX = 40;
   const cardY = 21;
-  const cardW = 732;
-  const cardH = 569;
-  const left = cardX + 18;
-  const right = cardX + cardW - 18;
-
-  rounded(ctx, cardX, cardY, cardW, cardH, 14);
-  const cardFill = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
-  cardFill.addColorStop(0, '#2C2C33');
-  cardFill.addColorStop(1, '#202025');
-  ctx.fillStyle = cardFill;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
+  const cardW = W - 80;
+  const cardH = H - 42;
+  const left = cardX + 22;
+  const right = cardX + cardW - 22;
 
   const accent = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardH);
   accent.addColorStop(0, '#5865F2');
   accent.addColorStop(0.55, '#0099FF');
   accent.addColorStop(1, '#32C3FF');
-  rounded(ctx, cardX + 1, cardY + 12, 6, cardH - 24, 3);
+  rounded(ctx, cardX, cardY + 12, 6, cardH - 24, 3);
   ctx.fillStyle = accent;
   ctx.fill();
 
@@ -248,38 +252,6 @@ async function buildWelcomeCard({
 
   ctx.fillStyle = divider;
   ctx.fillRect(left, 286, right - left, 1);
-
-  // The whole photo area IS the member's photo (full-bleed), not a picture
-  // inside a frame. Banner only if the avatar is unavailable.
-  const photoX = left;
-  const photoY = 300;
-  const photoW = right - left;
-  const photoH = 240;
-
-  const avatar = await loadSource(avatarUrl);
-  const banner = await loadSource(bannerBuffer || bannerUrl || null);
-  const photo = avatar || banner;
-
-  rounded(ctx, photoX, photoY, photoW, photoH, 12);
-  ctx.save();
-  ctx.clip();
-  if (photo) {
-    drawCover(ctx, photo, photoX, photoY, photoW, photoH);
-    const shade = ctx.createLinearGradient(0, photoY + photoH - 100, 0, photoY + photoH);
-    shade.addColorStop(0, 'rgba(18,18,22,0)');
-    shade.addColorStop(1, 'rgba(18,18,22,0.55)');
-    ctx.fillStyle = shade;
-    ctx.fillRect(photoX, photoY + photoH - 100, photoW, 100);
-  } else {
-    ctx.fillStyle = '#2b2d38';
-    ctx.fillRect(photoX, photoY, photoW, photoH);
-  }
-  ctx.restore();
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = 1;
-  rounded(ctx, photoX + 0.5, photoY + 0.5, photoW - 1, photoH - 1, 12);
-  ctx.stroke();
 
   const footer = text('footer', '');
   if (footer) {
