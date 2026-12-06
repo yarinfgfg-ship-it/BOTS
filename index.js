@@ -49,6 +49,7 @@ const {
   guildStatusSignature,
   resolveStatusStats,
 } = require('./src/serverStatus');
+const fivemLogs = require('./src/fivemLogs');
 const antiNuke = require('./src/antiNuke');
 const {
   ensureVerifyRole,
@@ -2715,6 +2716,18 @@ client.once(Events.ClientReady, async (c) => {
   applyWatchPresence();
   setInterval(applyWatchPresence, 5 * 60 * 1000).unref?.();
 
+  // FiveM logs: the game server posts to a Discord webhook this bot
+  // provisions. No inbound port — ephemeral hosts cannot be reached.
+  fivemLogs.setClient(c);
+  for (const guild of c.guilds.cache.values()) {
+    const saved = configFor(guild.id).fivemLogsChannelId;
+    if (saved) {
+      fivemLogs.setLogChannel(saved);
+      console.log(`[fivem-logs] log channel ${saved}`);
+      break;
+    }
+  }
+
   // Status and protection loops start before any blocking restore work.
   const runStatusTick = () => {
     statusDebug.ticks += 1;
@@ -4109,6 +4122,82 @@ client.on(Events.InteractionCreate, async (interaction) => {
               components: [],
             })
             .catch(() => {});
+        }
+
+        case 'fivemlogs-setup': {
+          if (!interaction.guild) {
+            return reply(interaction, { content: '⚠️ אפשר להשתמש בזה רק בשרת.' });
+          }
+          if (
+            !isOwnerUser(interaction) &&
+            !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)
+          ) {
+            return reply(interaction, { content: '⚠️ נדרשת הרשאת ניהול שרת.' });
+          }
+
+          const channel = interaction.options.getChannel('channel');
+          if (!channel || channel.type !== ChannelType.GuildText) {
+            return reply(interaction, { content: '⚠️ יש לבחור ערוץ טקסט חוקי.' });
+          }
+
+          let hook;
+          try {
+            hook = await fivemLogs.setupWebhook(channel, `${client.user.username} logs`);
+          } catch (err) {
+            return reply(interaction, {
+              content: [
+                `⚠️ לא הצלחתי ליצור Webhook בערוץ ${channel}: ${err.message}`,
+                'צריך הרשאת **ניהול Webhooks** לבוט בערוץ הזה.',
+              ].join('\n'),
+            });
+          }
+
+          guildConfig.set(interaction.guild.id, { fivemLogsChannelId: hook.channelId });
+
+          return reply(interaction, {
+            content: [
+              `✅ ערוץ הלוגים של FiveM נקבע ל־${channel}.`,
+              '',
+              'הדבק את השורה הזו בתוך `config.lua` של המשאב `fivem-logs-forwarder`:',
+              '```lua',
+              `Config.WebhookUrl = '${hook.url}'`,
+              '```',
+              'ואז הפעל מחדש את המשאב: `restart fivem-logs-forwarder`',
+            ].join('\n'),
+          });
+        }
+
+        case 'logs': {
+          const category = interaction.options.getString('category');
+          const lines = interaction.options.getInteger('lines') || 20;
+
+          const channelId =
+            configFor(interaction.guild?.id || '').fivemLogsChannelId ||
+            process.env.FIVEM_LOGS_CHANNEL_ID;
+          if (!channelId) {
+            return reply(interaction, {
+              content: '⚠️ קודם קבע ערוץ לוגים עם `/fivemlogs-setup`.',
+            });
+          }
+
+          let recent;
+          try {
+            recent = await fivemLogs.recent(channelId, { limit: lines, category });
+          } catch (err) {
+            return reply(interaction, { content: `⚠️ לא הצלחתי לקרוא לוגים: ${err.message}` });
+          }
+          if (!recent.length) {
+            return reply(interaction, { content: `לא נמצאו רשומות בקטגוריה **${category}**.` });
+          }
+
+          const embed = new EmbedBuilder()
+            .setTitle(`📋 לוגי FiveM — ${category}`)
+            .setColor(0x2b9df5)
+            .setDescription(recent.join('\n').slice(0, 3900) || 'ריק')
+            .setFooter({ text: `${recent.length} רשומות אחרונות` })
+            .setTimestamp();
+
+          return reply(interaction, { embeds: [embed] });
         }
 
         case 'staff-roles': {
