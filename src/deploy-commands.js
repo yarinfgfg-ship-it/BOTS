@@ -699,6 +699,44 @@ const commands = [
     .setDescription('Permanently ban every member except you, the server owner and this bot')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName('fivemlogs-setup')
+    .setDescription('Set the Discord channel where FiveM server logs are sent')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addChannelOption((o) =>
+      o.setName('channel')
+        .setDescription('Text channel for FiveM server logs')
+        .setRequired(true)
+        .addChannelTypes(ChannelType.GuildText))
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName('logs')
+    .setDescription('Show recent FiveM server logs from a category')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption((o) =>
+      o.setName('category')
+        .setDescription('Log category')
+        .setRequired(true)
+        .addChoices(
+          { name: 'Chat', value: 'chat' },
+          { name: 'Connect', value: 'connect' },
+          { name: 'Kill', value: 'kill' },
+          { name: 'Death', value: 'death' },
+          { name: 'Command', value: 'command' },
+          { name: 'Anticheat', value: 'anticheat' },
+          { name: 'Vehicle', value: 'vehicle' },
+          { name: 'Admin', value: 'admin' },
+          { name: 'Server', value: 'server' },
+          { name: 'Webhook', value: 'webhook' }
+        ))
+    .addIntegerOption((o) =>
+      o.setName('lines')
+        .setDescription('Number of recent lines (default 20, max 100)')
+        .setMinValue(1)
+        .setMaxValue(100))
+    .toJSON(),
 ];
 
 // דיסקורד לא מאפשר לבוטים לשנות הרשאות פקודות דרך ה־API, אז מסתירים את
@@ -754,7 +792,7 @@ const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
     // instantly. Global commands can take up to an hour to propagate and
     // clients otherwise report "This command is outdated".
     const instantCommands = commands.filter((c) =>
-      ['status-setup', 'status-banner', 'anti-nuke', 'staff-roles', 'banall'].includes(c.name)
+      ['status-setup', 'status-banner', 'anti-nuke', 'staff-roles', 'banall', 'fivemlogs-setup', 'logs'].includes(c.name)
     );
     const fallbackGuildIds = [
       '1554232173035528223',
