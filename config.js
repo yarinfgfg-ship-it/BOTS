@@ -124,9 +124,9 @@ module.exports = {
   verify: {
     roleName: '🫡 מאומת',
     roleColor: '#57F287',
-    title: '🛡️ אימות משתמשים - North District',
+    title: '🛡️ אימות משתמשים - GangWarsIL',
     description: [
-      'ברוכים הבאים לשרת North District!',
+      'ברוכים הבאים לשרת GangWarsIL!',
       '',
       "כדי לקבל גישה לכל ערוצי הקהילה ולקבל את הרול אזרח, יש ללחוץ על הכפתור הירוק למטה 'אמת את עצמך ✅'.",
       '',
