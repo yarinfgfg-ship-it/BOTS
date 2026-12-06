@@ -8,7 +8,7 @@ const {
 const { storePath } = require('./store');
 
 // The FiveM join code the bot reports by default.
-const DEFAULT_STATUS_CODE = 'a4xxqgk';
+const DEFAULT_STATUS_CODE = 'rmqg87j';
 const STATE_FILE = storePath('server-status.json');
 const CFX_API = 'https://frontend.cfx-services.net/api/servers/single/';
 // The browser API can lag when nobody is browsing the server. A direct
