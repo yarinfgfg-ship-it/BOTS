@@ -249,27 +249,51 @@ async function buildWelcomeCard({
   ctx.fillStyle = divider;
   ctx.fillRect(left, 286, right - left, 1);
 
-  // Chosen banner; falls back to the member's photo until one is set.
+  // Photo area: the banner behind (if one is set) + the player's own photo as a
+  // big circular avatar on top — the member's picture always shows here.
   const photoX = left;
   const photoY = 300;
   const photoW = right - left;
   const photoH = 240;
-  const banner = await loadSource(bannerBuffer || bannerUrl || avatarUrl);
+
+  const banner = await loadSource(bannerBuffer || bannerUrl || null);
+  const avatar = await loadSource(avatarUrl);
+
   rounded(ctx, photoX, photoY, photoW, photoH, 12);
   ctx.save();
   ctx.clip();
   if (banner) {
     drawCover(ctx, banner, photoX, photoY, photoW, photoH);
-    const shade = ctx.createLinearGradient(0, photoY + photoH - 90, 0, photoY + photoH);
+    const shade = ctx.createLinearGradient(0, photoY + photoH - 100, 0, photoY + photoH);
     shade.addColorStop(0, 'rgba(18,18,22,0)');
-    shade.addColorStop(1, 'rgba(18,18,22,0.5)');
+    shade.addColorStop(1, 'rgba(18,18,22,0.6)');
     ctx.fillStyle = shade;
-    ctx.fillRect(photoX, photoY + photoH - 90, photoW, 90);
+    ctx.fillRect(photoX, photoY + photoH - 100, photoW, 100);
   } else {
-    ctx.fillStyle = '#2b2d38';
+    const photoFill = ctx.createLinearGradient(photoX, photoY, photoX + photoW, photoY + photoH);
+    photoFill.addColorStop(0, '#24252d');
+    photoFill.addColorStop(1, '#16171c');
+    ctx.fillStyle = photoFill;
     ctx.fillRect(photoX, photoY, photoW, photoH);
   }
   ctx.restore();
+
+  // The player's photo — large, round, centered.
+  if (avatar) {
+    const avSize = banner ? 168 : 190;
+    const avX = photoX + (photoW - avSize) / 2;
+    const avY = photoY + (photoH - avSize) / 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 24;
+    ctx.beginPath();
+    ctx.arc(avX + avSize / 2, avY + avSize / 2, avSize / 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fill();
+    ctx.restore();
+    circleAvatar(ctx, avatar, avX, avY, avSize, '#C3AE68');
+  }
+
   ctx.strokeStyle = 'rgba(255,255,255,0.16)';
   ctx.lineWidth = 1;
   rounded(ctx, photoX + 0.5, photoY + 0.5, photoW - 1, photoH - 1, 12);
