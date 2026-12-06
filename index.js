@@ -40,6 +40,7 @@ const {
   buildLevelUpCard,
   buildLeaderboardCard,
   buildTicketPanelCard,
+  buildWelcomeCard,
 } = require('./src/imageCards');
 const levels = require('./src/levels');
 const {
@@ -2814,9 +2815,45 @@ client.on(Events.Error, (err) => {
   console.error('[client error]', err?.message || err);
 });
 
-// Automatic welcome message with a large profile picture on member join.
+// First text channel whose name matches a regex (used for welcome buttons).
+function findChannelByName(guild, re) {
+  return (
+    guild.channels.cache.find(
+      (ch) => ch.isTextBased?.() && !ch.isDMBased?.() && re.test(ch.name || '')
+    ) || null
+  );
+}
+
+// Link buttons under the welcome: verify + rules, only if those channels exist.
+function welcomeComponents(member) {
+  const guild = member.guild;
+  const verify = findChannelByName(guild, /אימות|verify/i);
+  const rules = findChannelByName(guild, /חוקי|rules/i);
+  const buttons = [];
+  if (verify) {
+    buttons.push(
+      new ButtonBuilder()
+        .setLabel('אמת את עצמך ✅')
+        .setStyle(ButtonStyle.Link)
+        .setURL(`https://discord.com/channels/${guild.id}/${verify.id}`)
+    );
+  }
+  if (rules) {
+    buttons.push(
+      new ButtonBuilder()
+        .setLabel('חוקי השרת 📜')
+        .setStyle(ButtonStyle.Link)
+        .setURL(`https://discord.com/channels/${guild.id}/${rules.id}`)
+    );
+  }
+  return buttons.length ? [new ActionRowBuilder().addComponents(...buttons)] : [];
+}
+
+// Welcome on join: a rendered welcome card + a rich embed with member stats and
+// quick links. One message only — a recent-post guard stops a second bot
+// instance from double-posting the same member.
 client.on(Events.GuildMemberAdd, async (member) => {
-  // Refresh the public FiveM status card on every Discord server join.
+  // Refresh the public status card on every Discord server join.
   refreshStatusCard(member.guild, true).catch((err) =>
     console.error('[status-refresh]', err.message)
   );
@@ -2847,22 +2884,83 @@ client.on(Events.GuildMemberAdd, async (member) => {
       (await member.guild.channels.fetch(channelId).catch(() => null));
     if (!channel || !channel.isTextBased() || channel.isDMBased()) return;
 
-    const welcomeOptions = {
-      guildId: gid,
-      user: member.user,
-      memberCount: member.guild.memberCount,
-      guild: member.guild,
-      displayName: member.displayName,
-    };
-    const message = welcomeMessage(welcomeOptions);
-    const { embed, files } = buildWelcomeEmbed(welcomeOptions, message);
+    // Duplicate guard: if this member was already welcomed here <90s ago, skip.
+    const recent = await channel.messages.fetch({ limit: 8 }).catch(() => null);
+    if (recent) {
+      const cutoff = Date.now() - 90_000;
+      const dup = recent.find(
+        (m) =>
+          m.author?.id === client.user.id &&
+          m.createdTimestamp > cutoff &&
+          (m.content || '').includes(member.id)
+      );
+      if (dup) {
+        console.log(`[welcome] duplicate skipped for ${member.user.tag}`);
+        return;
+      }
+    }
+
+    const saved = guildConfig.get(gid).welcomeCard || {};
+    const cardText = { ...config.welcomeCard, ...(saved.text || {}) };
+
+    let bannerBuffer;
+    if (saved.bannerFile) {
+      const p = path.join(storePath('welcome-banners'), path.basename(saved.bannerFile));
+      if (fs.existsSync(p)) bannerBuffer = fs.readFileSync(p);
+    }
+
+    let card = null;
+    try {
+      card = await buildWelcomeCard({
+        avatarUrl: member.user.displayAvatarURL({ size: 512, extension: 'png' }),
+        name: member.displayName,
+        guildName: member.guild.name,
+        memberCount: member.guild.memberCount,
+        guildIconUrl: member.guild.iconURL({ size: 256 }),
+        cardText,
+        bannerUrl: saved.bannerUrl || undefined,
+        bannerBuffer,
+      });
+    } catch (err) {
+      console.error('[welcome] card:', err.message);
+    }
+
+    const joined = member.joinedTimestamp
+      ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:R>`
+      : 'עכשיו';
+    const age = `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`;
+
+    const embed = new EmbedBuilder()
+      .setColor('#C3AE68')
+      .setDescription(
+        [
+          `שלום <@${member.id}>, שמחים שהצטרפת ל־**${member.guild.name}**! 🎉`,
+          `אתה החבר מספר **${member.guild.memberCount}** בקהילה.`,
+          '',
+          'כדי לפתוח את כל הערוצים — עבור ל־**אימות** ולחץ על הכפתור הירוק.',
+        ].join('\n')
+      )
+      .addFields(
+        { name: '📅 הצטרפת', value: joined, inline: true },
+        { name: '⌛ גיל חשבון', value: age, inline: true },
+        { name: '👥 חברים', value: `${member.guild.memberCount}`, inline: true }
+      )
+      .setFooter({ text: member.guild.name })
+      .setTimestamp();
+
+    if (card) embed.setImage('attachment://welcome.png');
+    else embed.setThumbnail(member.user.displayAvatarURL({ size: 128 }));
+
     await channel.send({
-      content: message.content,
+      content: `<@${member.id}>`,
       allowedMentions: { parse: ['users'] },
       embeds: [embed],
-      files,
+      files: card ? [new AttachmentBuilder(card, { name: 'welcome.png' })] : [],
+      components: welcomeComponents(member),
     });
-    console.log(`[welcome] ${member.user.tag} joined ${member.guild.name} (#${member.guild.memberCount})`);
+    console.log(
+      `[welcome] ${member.user.tag} joined ${member.guild.name} (#${member.guild.memberCount})`
+    );
   } catch (err) {
     console.error('[welcome]', err.message);
   }
