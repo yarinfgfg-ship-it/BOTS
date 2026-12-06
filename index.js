@@ -2825,8 +2825,7 @@ function findChannelByName(guild, re) {
 }
 
 // Link buttons under the welcome: verify + rules, only if those channels exist.
-function welcomeComponents(member) {
-  const guild = member.guild;
+function welcomeComponents(guild) {
   const verify = findChannelByName(guild, /אימות|verify/i);
   const rules = findChannelByName(guild, /חוקי|rules/i);
   const buttons = [];
@@ -2847,6 +2846,82 @@ function welcomeComponents(member) {
     );
   }
   return buttons.length ? [new ActionRowBuilder().addComponents(...buttons)] : [];
+}
+
+// Build the welcome message (card + embed + links) for a user. Shared by the
+// join handler and /test so the preview is identical to the real thing.
+async function buildWelcomePayload(guild, user, displayName) {
+  const gid = guild.id;
+  const saved = guildConfig.get(gid).welcomeCard || {};
+  const savedText = saved.text || {};
+  const vars = {
+    guild: guild.name,
+    count: guild.memberCount,
+    user: `@${displayName || user.globalName || user.username}`,
+    username: user.username,
+    date: welcomeStamp(),
+  };
+  // The card image draws raw text, so fill the {placeholders} here.
+  const cardText = {};
+  for (const key of ['greeting', 'hello', 'line1', 'line2', 'footer']) {
+    cardText[key] = fill(savedText[key] ?? config.welcomeCard[key] ?? '', vars);
+  }
+
+  let bannerBuffer;
+  if (saved.bannerFile) {
+    const p = path.join(storePath('welcome-banners'), path.basename(saved.bannerFile));
+    if (fs.existsSync(p)) bannerBuffer = fs.readFileSync(p);
+  }
+
+  let card = null;
+  try {
+    card = await buildWelcomeCard({
+      avatarUrl: user.displayAvatarURL({ size: 512, extension: 'png' }),
+      name: displayName || user.globalName || user.username,
+      guildName: guild.name,
+      memberCount: guild.memberCount,
+      guildIconUrl: guild.iconURL({ size: 256 }),
+      cardText,
+      bannerUrl: saved.bannerUrl || undefined,
+      bannerBuffer,
+    });
+  } catch (err) {
+    console.error('[welcome] card:', err.message);
+  }
+
+  const member = await guild.members.fetch(user.id).catch(() => null);
+  const joined = member?.joinedTimestamp
+    ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:R>`
+    : 'עכשיו';
+  const age = `<t:${Math.floor(user.createdTimestamp / 1000)}:R>`;
+
+  const embed = new EmbedBuilder()
+    .setColor('#C3AE68')
+    .setDescription(
+      [
+        `שלום <@${user.id}>, שמחים שהצטרפת ל־**${guild.name}**! 🎉`,
+        `אתה החבר מספר **${guild.memberCount}** בקהילה.`,
+        '',
+        'כדי לפתוח את כל הערוצים — עבור ל־**אימות** ולחץ על הכפתור הירוק.',
+      ].join('\n')
+    )
+    .addFields(
+      { name: '📅 הצטרפת', value: joined, inline: true },
+      { name: '⌛ גיל חשבון', value: age, inline: true },
+      { name: '👥 חברים', value: `${guild.memberCount}`, inline: true }
+    )
+    .setFooter({ text: guild.name })
+    .setTimestamp();
+
+  if (card) embed.setImage('attachment://welcome.png');
+  else embed.setThumbnail(user.displayAvatarURL({ size: 128 }));
+
+  return {
+    content: `<@${user.id}>`,
+    embed,
+    file: card ? new AttachmentBuilder(card, { name: 'welcome.png' }) : null,
+    components: welcomeComponents(guild),
+  };
 }
 
 // Welcome on join: a rendered welcome card + a rich embed with member stats and
@@ -2900,63 +2975,17 @@ client.on(Events.GuildMemberAdd, async (member) => {
       }
     }
 
-    const saved = guildConfig.get(gid).welcomeCard || {};
-    const cardText = { ...config.welcomeCard, ...(saved.text || {}) };
-
-    let bannerBuffer;
-    if (saved.bannerFile) {
-      const p = path.join(storePath('welcome-banners'), path.basename(saved.bannerFile));
-      if (fs.existsSync(p)) bannerBuffer = fs.readFileSync(p);
-    }
-
-    let card = null;
-    try {
-      card = await buildWelcomeCard({
-        avatarUrl: member.user.displayAvatarURL({ size: 512, extension: 'png' }),
-        name: member.displayName,
-        guildName: member.guild.name,
-        memberCount: member.guild.memberCount,
-        guildIconUrl: member.guild.iconURL({ size: 256 }),
-        cardText,
-        bannerUrl: saved.bannerUrl || undefined,
-        bannerBuffer,
-      });
-    } catch (err) {
-      console.error('[welcome] card:', err.message);
-    }
-
-    const joined = member.joinedTimestamp
-      ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:R>`
-      : 'עכשיו';
-    const age = `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`;
-
-    const embed = new EmbedBuilder()
-      .setColor('#C3AE68')
-      .setDescription(
-        [
-          `שלום <@${member.id}>, שמחים שהצטרפת ל־**${member.guild.name}**! 🎉`,
-          `אתה החבר מספר **${member.guild.memberCount}** בקהילה.`,
-          '',
-          'כדי לפתוח את כל הערוצים — עבור ל־**אימות** ולחץ על הכפתור הירוק.',
-        ].join('\n')
-      )
-      .addFields(
-        { name: '📅 הצטרפת', value: joined, inline: true },
-        { name: '⌛ גיל חשבון', value: age, inline: true },
-        { name: '👥 חברים', value: `${member.guild.memberCount}`, inline: true }
-      )
-      .setFooter({ text: member.guild.name })
-      .setTimestamp();
-
-    if (card) embed.setImage('attachment://welcome.png');
-    else embed.setThumbnail(member.user.displayAvatarURL({ size: 128 }));
-
+    const payload = await buildWelcomePayload(
+      member.guild,
+      member.user,
+      member.displayName
+    );
     await channel.send({
-      content: `<@${member.id}>`,
+      content: payload.content,
       allowedMentions: { parse: ['users'] },
-      embeds: [embed],
-      files: card ? [new AttachmentBuilder(card, { name: 'welcome.png' })] : [],
-      components: welcomeComponents(member),
+      embeds: [payload.embed],
+      files: payload.file ? [payload.file] : [],
+      components: payload.components,
     });
     console.log(
       `[welcome] ${member.user.tag} joined ${member.guild.name} (#${member.guild.memberCount})`
@@ -3345,22 +3374,21 @@ client.on(Events.InteractionCreate, async (interaction) => {
             user = (await client.users.fetch(userId).catch(() => null)) || interaction.user;
           }
 
+          if (!interaction.guild) {
+            return reply(interaction, { content: '⚠️ אפשר להשתמש בזה רק בשרת.' });
+          }
           const guildMember = await interaction.guild.members.fetch(user.id).catch(() => null);
-          const testOptions = {
-            guildId: interaction.guild.id,
+          const payload = await buildWelcomePayload(
+            interaction.guild,
             user,
-            memberCount: interaction.guild.memberCount,
-            guild: interaction.guild,
-            displayName: guildMember?.displayName || user.globalName || user.username,
-          };
-          const testMessage = welcomeMessage(testOptions);
-          const testCard = buildWelcomeEmbed(testOptions, testMessage);
+            guildMember?.displayName || user.globalName || user.username
+          );
           return interaction.reply({
-            content: testMessage.content,
-            allowedMentions: { parse: ['users'] },
-            embeds: [testCard.embed],
-            files: testCard.files,
-            ephemeral: false,
+            content: payload.content,
+            allowedMentions: { parse: [] },
+            embeds: [payload.embed],
+            files: payload.file ? [payload.file] : [],
+            components: payload.components,
           });
         }
 
