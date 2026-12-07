@@ -210,10 +210,12 @@ function isStatusCardMessage(message) {
     : message.attachments || [];
   if (attachments.some((a) => a.name === 'status-card.png')) return true;
 
-  // The current server-status embed is identified by its member field.
+  // The current server-status embed is identified by its member/player fields.
   if (
     (message.embeds || []).some((e) =>
-      (e.fields || []).some((f) => f.name === '👥 חברים')
+      (e.fields || []).some(
+        (f) => /חברים|שחקנים/.test(f.name || '')
+      )
     )
   ) {
     return true;
