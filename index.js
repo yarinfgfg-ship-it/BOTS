@@ -240,6 +240,224 @@ function isStatusCardMessage(message) {
   );
 }
 
+// ─── Role menu ──────────────────────────────────────────────────────────
+// A public panel where every configured role gets its own "לקחת רול" button.
+// The panel is the source of truth: its buttons carry the role ids, so the menu
+// survives restarts even if the local guild config was wiped.
+const ROLE_MENU_PREFIX = 'rolemenu:';
+const ROLE_MENU_LIMIT = 25; // 5 rows × 5 buttons
+const roleMenuCache = new Map();
+
+const ROLE_MENU_DEFAULTS = {
+  title: '🎭 בחירת רולים',
+  description:
+    'בחרו את הרולים שמתאימים לכם — אפשר לקחת כמה רולים שרוצים.\n' +
+    'לחיצה מוסיפה את הרול, ולחיצה שנייה מסירה אותו.',
+};
+
+function normalizeRoleMenu(raw) {
+  const menu = raw && typeof raw === 'object' ? raw : {};
+  return {
+    channelId: menu.channelId || null,
+    messageId: menu.messageId || null,
+    title: menu.title || ROLE_MENU_DEFAULTS.title,
+    description: menu.description || ROLE_MENU_DEFAULTS.description,
+    roles: Array.isArray(menu.roles)
+      ? menu.roles
+          .filter((r) => r && /^\d{17,20}$/.test(String(r.roleId || '')))
+          .map((r) => ({
+            roleId: String(r.roleId),
+            label: r.label ? String(r.label).slice(0, 80) : '',
+            emoji: r.emoji ? String(r.emoji).slice(0, 8) : '',
+          }))
+      : [],
+  };
+}
+
+function rememberRoleMenu(guildId, menu) {
+  const next = normalizeRoleMenu(menu);
+  roleMenuCache.set(guildId, next);
+  guildConfig.set(guildId, { roleMenu: next });
+  return next;
+}
+
+// Rebuild the menu from an existing panel message (buttons → roles).
+async function discoverRoleMenu(guild) {
+  const channels = [...(guild.channels?.cache?.values?.() || [])].filter(
+    (ch) => ch.isTextBased?.() && !ch.isDMBased?.()
+  );
+  const preferred = (ch) => (/role|רול|תפקיד/i.test(ch.name || '') ? 1 : 0);
+  channels.sort((a, b) => preferred(b) - preferred(a));
+
+  for (const ch of channels.slice(0, 12)) {
+    const messages = await ch.messages.fetch({ limit: 25 }).catch(() => null);
+    for (const message of messages?.values?.() || []) {
+      if (message.author?.id !== client.user?.id) continue;
+      const buttons = (message.components || [])
+        .flatMap((row) => row.components || [])
+        .filter((c) => String(c.customId || '').startsWith(ROLE_MENU_PREFIX));
+      if (!buttons.length) continue;
+
+      const embed = (message.embeds || [])[0];
+      return rememberRoleMenu(guild.id, {
+        channelId: ch.id,
+        messageId: message.id,
+        title: embed?.title || undefined,
+        description: embed?.description
+          ? embed.description.split('\n\n')[0]
+          : undefined,
+        roles: buttons.map((b) => ({
+          roleId: b.customId.slice(ROLE_MENU_PREFIX.length),
+          label: String(b.label || '').replace(/^לקחת רול\s*/, ''),
+          emoji: b.emoji?.name || '',
+        })),
+      });
+    }
+  }
+  return null;
+}
+
+async function getRoleMenu(guild) {
+  const cached = roleMenuCache.get(guild.id);
+  if (cached) return cached;
+
+  const stored = normalizeRoleMenu(configFor(guild.id).roleMenu);
+  if (stored.messageId || stored.roles.length) {
+    roleMenuCache.set(guild.id, stored);
+    return stored;
+  }
+  return discoverRoleMenu(guild);
+}
+
+// The public panel: one embed + one button per role.
+function buildRoleMenuPayload(guild, menu) {
+  const entries = menu.roles
+    .map((entry) => {
+      const role = guild.roles.cache.get(entry.roleId) || null;
+      return role ? { ...entry, role } : null;
+    })
+    .filter(Boolean);
+
+  const embed = new EmbedBuilder()
+    .setColor('#C3AE68')
+    .setAuthor({
+      name: 'GANGWARSIL · תפריט רולים',
+      iconURL: guild.iconURL?.({ size: 128 }) || undefined,
+    })
+    .setTitle(menu.title)
+    .setDescription(
+      [
+        menu.description,
+        '',
+        '▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰',
+        '',
+        ...(entries.length
+          ? entries.map(
+              (e) => `${e.emoji ? `${e.emoji} ` : '• '}**${e.label || e.role.name}**`
+            )
+          : ['*עוד לא נוספו רולים — הוסיפו עם `/addrole-add role:<@רול>`.*']),
+      ].join('\n')
+    )
+    .setFooter({
+      text: entries.length
+        ? `${entries.length} רולים · לחיצה מוסיפה, לחיצה שנייה מסירה`
+        : 'תפריט רולים',
+    })
+    .setTimestamp();
+
+  const rows = [];
+  for (let i = 0; i < entries.length; i += 5) {
+    const row = new ActionRowBuilder();
+    for (const entry of entries.slice(i, i + 5)) {
+      const button = new ButtonBuilder()
+        .setCustomId(`${ROLE_MENU_PREFIX}${entry.roleId}`)
+        .setLabel(`לקחת רול ${entry.label || entry.role.name}`.slice(0, 80))
+        .setStyle(ButtonStyle.Primary);
+      if (entry.emoji) {
+        try {
+          button.setEmoji(entry.emoji);
+        } catch {
+          /* an invalid emoji only costs the icon, not the button */
+        }
+      }
+      row.addComponents(button);
+    }
+    rows.push(row);
+  }
+  return { embeds: [embed], components: rows };
+}
+
+async function refreshRoleMenuPanel(guild, menu) {
+  const channel =
+    guild.channels.cache.get(menu.channelId) ||
+    (menu.channelId
+      ? await guild.channels.fetch(menu.channelId).catch(() => null)
+      : null);
+  if (!channel?.isTextBased?.()) return null;
+
+  const payload = buildRoleMenuPayload(guild, menu);
+  const message = menu.messageId
+    ? await channel.messages.fetch(menu.messageId).catch(() => null)
+    : null;
+
+  if (message) {
+    await message.edit(payload);
+    return message;
+  }
+  const sent = await channel.send(payload);
+  rememberRoleMenu(guild.id, { ...menu, messageId: sent.id });
+  return sent;
+}
+
+// Button press: toggle the role on the pressing member.
+async function handleRoleMenuButton(interaction) {
+  if (!interaction.guild) return;
+  const roleId = interaction.customId.slice(ROLE_MENU_PREFIX.length);
+  const guild = interaction.guild;
+
+  const role =
+    guild.roles.cache.get(roleId) ||
+    (await guild.roles.fetch(roleId).catch(() => null));
+  if (!role) {
+    return interaction
+      .reply({ content: '⚠️ הרול הזה כבר לא קיים בשרת.', ephemeral: true })
+      .catch(() => {});
+  }
+
+  const me = guild.members.me;
+  if (me && role.position >= me.roles.highest.position) {
+    return interaction
+      .reply({
+        content: `⚠️ אני לא יכול לתת את **${role.name}** — הוא גבוה מהרול שלי. הזיזו את רול הבוט למעלה.`,
+        ephemeral: true,
+      })
+      .catch(() => {});
+  }
+
+  const member = interaction.member;
+  const has = member.roles.cache.has(roleId);
+
+  try {
+    if (has) {
+      await member.roles.remove(role, 'Role menu');
+      return interaction
+        .reply({ content: `➖ הסרת את הרול **${role.name}**.`, ephemeral: true })
+        .catch(() => {});
+    }
+    await member.roles.add(role, 'Role menu');
+    return interaction
+      .reply({ content: `✅ קיבלת את הרול **${role.name}**!`, ephemeral: true })
+      .catch(() => {});
+  } catch (err) {
+    return interaction
+      .reply({
+        content: `⚠️ לא הצלחתי לעדכן את הרול: ${err.message}`,
+        ephemeral: true,
+      })
+      .catch(() => {});
+  }
+}
+
 async function findStoredStatusMessage(guild) {
   const cfg = configFor(guild.id);
 
@@ -3020,6 +3238,159 @@ client.on(Events.InteractionCreate, async (interaction) => {
         });
       }
       switch (interaction.commandName) {
+        case 'roleadd-setup': {
+          if (!interaction.guild) {
+            return reply(interaction, { content: '⚠️ אפשר להשתמש בזה רק בשרת.' });
+          }
+          if (
+            !isOwnerUser(interaction) &&
+            !interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)
+          ) {
+            return reply(interaction, {
+              content: '⚠️ דרושה הרשאת **ניהול רולים**.',
+              ephemeral: true,
+            });
+          }
+          await interaction.deferReply({ ephemeral: true }).catch(() => {});
+
+          const title = (interaction.options.getString('title') || '').trim();
+          const description = (interaction.options.getString('description') || '').trim();
+
+          const found = await getRoleMenu(interaction.guild).catch(() => null);
+          const base = normalizeRoleMenu(found || {});
+          const menu = rememberRoleMenu(interaction.guild.id, {
+            ...base,
+            channelId: interaction.channel.id,
+            title: title || base.title,
+            description: description || base.description,
+          });
+
+          try {
+            const panel = await refreshRoleMenuPanel(interaction.guild, menu);
+            return interaction.editReply({
+              content: panel
+                ? `✅ תפריט הרולים מוכן ב־<#${interaction.channel.id}>. הוסיפו רולים עם \`/addrole-add role:<@רול>\`.`
+                : '⚠️ לא הצלחתי לפרסם את התפריט בערוץ הזה.',
+            });
+          } catch (err) {
+            return interaction.editReply({ content: `⚠️ ${err.message}` });
+          }
+        }
+
+        case 'addrole-add': {
+          if (!interaction.guild) {
+            return reply(interaction, { content: '⚠️ אפשר להשתמש בזה רק בשרת.' });
+          }
+          if (
+            !isOwnerUser(interaction) &&
+            !interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)
+          ) {
+            return reply(interaction, {
+              content: '⚠️ דרושה הרשאת **ניהול רולים**.',
+              ephemeral: true,
+            });
+          }
+
+          const role = interaction.options.getRole('role');
+          if (!role) {
+            return reply(interaction, { content: '⚠️ בחרו רול.', ephemeral: true });
+          }
+          if (role.managed || role.id === interaction.guild.id) {
+            return reply(interaction, {
+              content: '⚠️ אי אפשר להוסיף `@everyone` או רול שמנוהל על ידי בוט/אינטגרציה.',
+              ephemeral: true,
+            });
+          }
+          const me = interaction.guild.members.me;
+          if (me && role.position >= me.roles.highest.position) {
+            return reply(interaction, {
+              content: `⚠️ הרול **${role.name}** גבוה מהרול שלי — אני לא אוכל לתת אותו. הזיזו את רול הבוט מעליו.`,
+              ephemeral: true,
+            });
+          }
+
+          const label = (interaction.options.getString('label') || '').trim();
+          const emoji = (interaction.options.getString('emoji') || '').trim();
+
+          await interaction.deferReply({ ephemeral: true }).catch(() => {});
+
+          const found = await getRoleMenu(interaction.guild).catch(() => null);
+          const base = normalizeRoleMenu(found || {});
+          if (base.roles.some((r) => r.roleId === role.id)) {
+            return interaction.editReply({
+              content: `ℹ️ **${role.name}** כבר נמצא בתפריט.`,
+            });
+          }
+          if (base.roles.length >= ROLE_MENU_LIMIT) {
+            return interaction.editReply({
+              content: `⚠️ התפריט מלא (${ROLE_MENU_LIMIT} רולים מקסימום). הסירו רול עם \`/roleadd-remove\`.`,
+            });
+          }
+
+          const menu = rememberRoleMenu(interaction.guild.id, {
+            ...base,
+            channelId: base.channelId || interaction.channel.id,
+            roles: [
+              ...base.roles,
+              {
+                roleId: role.id,
+                label: label || role.name,
+                emoji,
+              },
+            ],
+          });
+
+          try {
+            await refreshRoleMenuPanel(interaction.guild, menu);
+          } catch (err) {
+            return interaction.editReply({ content: `⚠️ ${err.message}` });
+          }
+
+          return interaction.editReply({
+            content: `✅ **${role.name}** נוסף לתפריט — הכפתור \`לקחת רול ${label || role.name}\` עלה עכשיו.`,
+          });
+        }
+
+        case 'roleadd-remove': {
+          if (!interaction.guild) {
+            return reply(interaction, { content: '⚠️ אפשר להשתמש בזה רק בשרת.' });
+          }
+          if (
+            !isOwnerUser(interaction) &&
+            !interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)
+          ) {
+            return reply(interaction, {
+              content: '⚠️ דרושה הרשאת **ניהול רולים**.',
+              ephemeral: true,
+            });
+          }
+
+          const role = interaction.options.getRole('role');
+          await interaction.deferReply({ ephemeral: true }).catch(() => {});
+
+          const found = await getRoleMenu(interaction.guild).catch(() => null);
+          const base = normalizeRoleMenu(found || {});
+          const next = base.roles.filter((r) => r.roleId !== role?.id);
+          if (next.length === base.roles.length) {
+            return interaction.editReply({
+              content: `ℹ️ **${role?.name || 'הרול'}** לא נמצא בתפריט.`,
+            });
+          }
+
+          const menu = rememberRoleMenu(interaction.guild.id, {
+            ...base,
+            roles: next,
+          });
+          try {
+            await refreshRoleMenuPanel(interaction.guild, menu);
+          } catch (err) {
+            return interaction.editReply({ content: `⚠️ ${err.message}` });
+          }
+          return interaction.editReply({
+            content: `🗑️ **${role.name}** הוסר מהתפריט.`,
+          });
+        }
+
         case 'status-setup': {
           // Public reply — everyone in the channel can see the status card.
           if (!interaction.guild) {
@@ -4823,6 +5194,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (interaction.customId === 'ticket_stay') {
       await handleTicketStay(interaction);
+      return;
+    }
+
+    if (interaction.customId.startsWith(ROLE_MENU_PREFIX)) {
+      await handleRoleMenuButton(interaction);
       return;
     }
 
