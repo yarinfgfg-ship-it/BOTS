@@ -51,6 +51,7 @@ const {
   buildGuildStatusComponents,
   guildStatusSignature,
   liveServerStatus,
+  fetchGuildCounts,
   resolveStatusStats,
 } = require('./src/serverStatus');
 const fivemLogs = require('./src/fivemLogs');
@@ -325,16 +326,16 @@ async function createStatusCard(guild) {
     }
   }
 
-  const live = await liveServerStatus();
+  const [live, counts] = await Promise.all([liveServerStatus(), fetchGuildCounts(guild.id)]);
   const sent = await channel.send({
-    embeds: [buildGuildStatusEmbed(guild, null, live)],
+    embeds: [buildGuildStatusEmbed(guild, null, live, counts)],
     components: [buildGuildStatusComponents(live?.code)],
   });
   guildConfig.set(guild.id, {
     statusChannelId: channel.id,
     statusMessageId: sent.id,
   });
-  statusSignatures.set(sent.id, guildStatusSignature(guild, null, live));
+  statusSignatures.set(sent.id, guildStatusSignature(guild, null, live, counts));
   statusDiscoveryDone.delete(guild.id);
   return true;
 }
@@ -345,8 +346,8 @@ async function refreshStatusCard(guild, force = false) {
   const stored = await findStoredStatusMessage(guild);
   if (!stored?.message?.edit) return createStatusCard(guild);
 
-  const live = await liveServerStatus();
-  const signature = guildStatusSignature(guild, null, live);
+  const [live, counts] = await Promise.all([liveServerStatus(), fetchGuildCounts(guild.id)]);
+  const signature = guildStatusSignature(guild, null, live, counts);
   if (!force && statusSignatures.get(stored.message.id) === signature) {
     statusDebug.skips += 1;
     statusDebug.lastSkip = new Date().toISOString();
@@ -355,7 +356,7 @@ async function refreshStatusCard(guild, force = false) {
 
   try {
     await stored.message.edit({
-      embeds: [buildGuildStatusEmbed(guild, null, live)],
+      embeds: [buildGuildStatusEmbed(guild, null, live, counts)],
       components: [buildGuildStatusComponents(live?.code)],
       files: [],
       attachments: [],
@@ -2747,7 +2748,9 @@ client.once(Events.ClientReady, async (c) => {
       });
     }
   };
-  setInterval(runStatusTick, 30_000).unref?.();
+  // Refresh loop: real member/online/boost counts + the live FiveM block.
+  // Two minutes keeps the card current without an edit on every player tick.
+  setInterval(runStatusTick, 120_000).unref?.();
   runStatusTick();
 
   setInterval(() => {
@@ -3025,8 +3028,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
           } catch {
             // Interaction may already be acknowledged.
           }
-          const live = await liveServerStatus();
-          const embed = buildGuildStatusEmbed(interaction.guild, null, live);
+          const [live, counts] = await Promise.all([
+            liveServerStatus(),
+            fetchGuildCounts(interaction.guild.id),
+          ]);
+          const embed = buildGuildStatusEmbed(interaction.guild, null, live, counts);
           const components = [buildGuildStatusComponents(live?.code)];
           let sent = null;
           try {
@@ -3042,7 +3048,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
               statusChannelId: interaction.channel.id,
               statusMessageId: sent.id,
             });
-            statusSignatures.set(sent.id, guildStatusSignature(interaction.guild, null, live));
+            statusSignatures.set(
+              sent.id,
+              guildStatusSignature(interaction.guild, null, live, counts)
+            );
             statusDiscoveryDone.delete(interaction.guild.id);
           }
           return;
