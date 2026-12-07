@@ -855,10 +855,16 @@ const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
       .map((id) => (id || '').trim())
       .filter(Boolean);
     for (const gid of [...new Set(oldGuilds)]) {
-      await rest.put(Routes.applicationGuildCommands(CLIENT_ID, gid), {
-        body: instantCommands,
-      });
-      console.log(`🧹 Synced instant guild commands in ${gid}.`);
+      try {
+        await rest.put(Routes.applicationGuildCommands(CLIENT_ID, gid), {
+          body: instantCommands,
+        });
+        console.log(`🧹 Synced instant guild commands in ${gid}.`);
+      } catch (err) {
+        // A guild the bot was removed from returns 50001 Missing Access —
+        // that must not stop the remaining guilds from syncing.
+        console.warn(`⚠️ Skipped guild ${gid}: ${err.message}`);
+      }
     }
   } catch (error) {
     console.error('❌ Failed to register commands:', error);
