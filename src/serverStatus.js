@@ -363,80 +363,51 @@ async function liveServerStatus(ttlMs = 60000) {
   }
 }
 
-// Live status card for a Discord guild: big numbers, a live FiveM block and
-// join buttons. No canvas, no attachment — a real embed that stays current.
+// One-glance status card. Three numbers only, each with a plain label so
+// nobody has to guess what it means:
+//   שחקנים = people inside the FiveM game server
+//   חברים   = people in this Discord server
+//   מחוברים = Discord members online right now
 function buildGuildStatusEmbed(guild, stats, live, counts) {
   const s = resolveStatusStats(stats, guild, counts);
-  const created = Math.floor(guildCreatedAt(guild.id) / 1000);
   const fmt = (n) => Number(n).toLocaleString('en-US');
   const icon = guild.iconURL?.({ size: 256 });
   const banner = guild.bannerURL?.({ size: 1024 });
-  const owner = guild.ownerId ? `<@${guild.ownerId}>` : '—';
-  const divider = '▰▱▰▱▰▱▰▱▰▱▰▱▰▱▰▱▰▱▰▱▰▱▰▱';
+
+  const online = Boolean(live?.online);
+  const players = online ? Number(live.players) || 0 : 0;
+  const maxPlayers = Number(live?.maxPlayers) || 0;
+
+  const playersValue = online
+    ? `# ${fmt(players)}${maxPlayers ? `/${fmt(maxPlayers)}` : ''}`
+    : `# —`;
 
   const embed = new EmbedBuilder()
-    .setColor('#C3AE68')
-    .setAuthor({
-      name: 'GANGWARSIL · SERVER STATUS',
-      iconURL: icon || undefined,
-    })
-    .setTitle(guild.name)
+    .setColor(online ? '#57F287' : '#ED4245')
+    .setTitle(`${online ? '🟢' : '🔴'}  ${guild.name}`)
     .setDescription(
-      [
-        '### 🏆 הקהילה הכי חזקה בישראל',
-        '> **FiveM Roleplay** · קהילה · טורנירים · צוות תומך מסביב לשעון',
-        '',
-        divider,
-        '',
-      ].join('\n')
+      online
+        ? `**שרת FiveM פתוח** · אפשר להתחבר ולשחק`
+        : `**שרת FiveM סגור כרגע** · חוזר בקרוב`
     )
     .addFields(
-      { name: '👥 חברים', value: `# ${fmt(s.members)}\n${'`חברים בקהילה`'}`, inline: true },
-      { name: '🟢 מחוברים', value: `# ${fmt(s.online)}\n${'`פעילים כרגע`'}`, inline: true },
       {
-        name: '🚀 בוסטים',
-        value: `# ${fmt(s.boosts)}\n${'`רמת בוסט ' + s.tier + '`'}`,
+        name: '🎮 שחקנים בשרת',
+        value: `${playersValue}\n${online ? 'בתוך המשחק' : 'לא מחובר'}`,
+        inline: true,
+      },
+      {
+        name: '👥 חברים בדיסקורד',
+        value: `# ${fmt(s.members)}\nסה״כ בשרת`,
+        inline: true,
+      },
+      {
+        name: '🟢 מחוברים עכשיו',
+        value: `# ${fmt(s.online)}\nבדיסקורד`,
         inline: true,
       }
-    );
-
-  if (live) {
-    const online = Boolean(live.online);
-    const players = online ? Number(live.players) || 0 : 0;
-    const maxPlayers = Number(live.maxPlayers) || 0;
-    const join = joinLink(live.code);
-    const firstSeen =
-      online && Number.isFinite(live.uptimeMs)
-        ? Math.floor((Date.now() - live.uptimeMs) / 1000)
-        : null;
-
-    embed.addFields({
-      name: '🎮 שרת FiveM · GangWarsIL',
-      value: [
-        online
-          ? '🟢 **מקוון** — אפשר להתחבר עכשיו'
-          : '🔴 **לא מקוון כרגע** — חוזר בקרוב',
-        `\`${meter(players, maxPlayers || 1)}\`  **${fmt(players)}${
-          maxPlayers ? ` / ${fmt(maxPlayers)}` : ''
-        }** שחקנים`,
-        `⏱ ${firstSeen ? `פעיל כבר <t:${firstSeen}:R>` : 'זמן פעילות לא ידוע'} · 🔗 [cfx.re/join/${live.code}](${join})`,
-      ].join('\n'),
-      inline: false,
-    });
-  }
-
-  embed.addFields(
-    { name: '📅 נוסדה', value: `<t:${created}:D>\n${'`' + `<t:${created}:R>` + '`'}`, inline: true },
-    { name: '👑 מייסד', value: `${owner}\n${'`בעל השרת`'}`, inline: true },
-    {
-      name: '🎫 קהילה',
-      value: `[הצטרפו לדיסקורד](${INVITE_URL})\n${'`צוות זמין`'}`,
-      inline: true,
-    }
-  );
-
-  embed
-    .setFooter({ text: 'GangWarsIL | War Never Ends' })
+    )
+    .setFooter({ text: 'GangWarsIL' })
     .setTimestamp();
 
   if (icon) embed.setThumbnail(icon);
