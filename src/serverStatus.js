@@ -266,14 +266,70 @@ function guildCreatedAt(guildId) {
   return Number((BigInt(guildId) >> 22n) + 1420070400000n);
 }
 
-// Presentational "community scale" the status card shows. The card no longer
-// reads the real guild counts — edit these numbers to change what it displays
-// (and what the bot's presence shows).
-const STATUS_STATS = { members: 1247, online: 613, boosts: 23, tier: 3 };
+// Real counts for this guild. The gateway object already carries members and
+// boosts; the online figure comes from the REST guild payload (with_counts),
+// because the bot does not request the privileged Presence intent.
+const STATUS_STATS = { members: 0, online: 0, boosts: 0, tier: 0 };
+const countsCache = new Map();
 
-function resolveStatusStats(override) {
+function realGuildStats(guild, counts) {
+  const c = counts || {};
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+
+  let online = num(c.online);
+  if (online === null) {
+    const presences = guild?.presences?.cache;
+    if (presences?.size) {
+      online = [...presences.values()].filter(
+        (p) => p?.status && p.status !== 'offline'
+      ).length;
+    }
+  }
+
+  return {
+    members:
+      num(c.members) ??
+      num(guild?.memberCount) ??
+      num(guild?.members?.cache?.size) ??
+      0,
+    online: online ?? 0,
+    boosts: num(c.boosts) ?? num(guild?.premiumSubscriptionCount) ?? 0,
+    tier: num(c.tier) ?? num(guild?.premiumTier) ?? 0,
+  };
+}
+
+async function fetchGuildCounts(guildId, ttlMs = 60000) {
+  if (!guildId) return null;
+  const cached = countsCache.get(guildId);
+  if (cached && Date.now() - cached.at < ttlMs) return cached.counts;
+
+  const token = process.env.DISCORD_TOKEN;
+  if (!token) return cached?.counts ?? null;
+  try {
+    const res = await fetch(
+      `https://discord.com/api/v10/guilds/${guildId}?with_counts=true`,
+      { headers: { Authorization: `Bot ${token}`, 'User-Agent': 'DiscordBot/Status' } }
+    );
+    if (!res.ok) return cached?.counts ?? null;
+    const j = await res.json();
+    const counts = {
+      members: j.approximate_member_count ?? j.member_count ?? null,
+      online: j.approximate_presence_count ?? null,
+      boosts: j.premium_subscription_count ?? null,
+      tier: j.premium_tier ?? null,
+    };
+    countsCache.set(guildId, { at: Date.now(), counts });
+    return counts;
+  } catch {
+    return cached?.counts ?? null;
+  }
+}
+
+function resolveStatusStats(override, guild, counts) {
+  const base = realGuildStats(guild, counts);
   const o = override || {};
-  const pick = (k) => (Number.isFinite(Number(o[k])) ? Number(o[k]) : STATUS_STATS[k]);
+  const pick = (k) =>
+    Number.isFinite(Number(o[k])) ? Number(o[k]) : base[k] ?? STATUS_STATS[k];
   return {
     members: pick('members'),
     online: pick('online'),
@@ -309,8 +365,8 @@ async function liveServerStatus(ttlMs = 60000) {
 
 // Live status card for a Discord guild: big numbers, a live FiveM block and
 // join buttons. No canvas, no attachment — a real embed that stays current.
-function buildGuildStatusEmbed(guild, stats, live) {
-  const s = resolveStatusStats(stats);
+function buildGuildStatusEmbed(guild, stats, live, counts) {
+  const s = resolveStatusStats(stats, guild, counts);
   const created = Math.floor(guildCreatedAt(guild.id) / 1000);
   const fmt = (n) => Number(n).toLocaleString('en-US');
   const icon = guild.iconURL?.({ size: 256 });
@@ -402,8 +458,8 @@ function buildGuildStatusComponents(code = DEFAULT_STATUS_CODE) {
   );
 }
 
-function guildStatusSignature(guild, stats, live) {
-  const s = resolveStatusStats(stats);
+function guildStatusSignature(guild, stats, live, counts) {
+  const s = resolveStatusStats(stats, guild, counts);
   return JSON.stringify([
     guild.name,
     s.members,
@@ -430,6 +486,8 @@ module.exports = {
   buildGuildStatusComponents,
   guildStatusSignature,
   liveServerStatus,
+  fetchGuildCounts,
+  realGuildStats,
   INVITE_URL,
   STATUS_STATS,
   resolveStatusStats,
