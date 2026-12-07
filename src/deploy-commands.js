@@ -737,6 +737,54 @@ const commands = [
         .setMinValue(1)
         .setMaxValue(100))
     .toJSON(),
+  new SlashCommandBuilder()
+    .setName('roleadd-setup')
+    .setDescription('יוצר את פאנל בחירת הרולים בערוץ הזה (או מעדכן את הקיים)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
+    .addStringOption((o) =>
+      o
+        .setName('title')
+        .setDescription('כותרת הפאנל (ברירת מחדל: בחירת רולים)')
+        .setMaxLength(100)
+    )
+    .addStringOption((o) =>
+      o
+        .setName('description')
+        .setDescription('שורת הסבר מתחת לכותרת')
+        .setMaxLength(1000)
+    )
+    .toJSON(),
+  new SlashCommandBuilder()
+    .setName('addrole-add')
+    .setDescription('מוסיף רול לתפריט — נוצר כפתור "לקחת רול"')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
+    .addRoleOption((o) =>
+      o
+        .setName('role')
+        .setDescription('הרול שרוצים להוסיף לתפריט')
+        .setRequired(true)
+    )
+    .addStringOption((o) =>
+      o
+        .setName('label')
+        .setDescription('טקסט אחר על הכפתור (ברירת מחדל: שם הרול)')
+        .setMaxLength(80)
+    )
+    .addStringOption((o) =>
+      o.setName('emoji').setDescription('אמוג׳י לכפתור (אופציונלי)').setMaxLength(8)
+    )
+    .toJSON(),
+  new SlashCommandBuilder()
+    .setName('roleadd-remove')
+    .setDescription('מסיר רול מתפריט הרולים')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
+    .addRoleOption((o) =>
+      o
+        .setName('role')
+        .setDescription('הרול שמוסרים מהתפריט')
+        .setRequired(true)
+    )
+    .toJSON(),
 ];
 
 // דיסקורד לא מאפשר לבוטים לשנות הרשאות פקודות דרך ה־API, אז מסתירים את
@@ -792,7 +840,7 @@ const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
     // instantly. Global commands can take up to an hour to propagate and
     // clients otherwise report "This command is outdated".
     const instantCommands = commands.filter((c) =>
-      ['status-setup', 'status-banner', 'anti-nuke', 'staff-roles', 'banall', 'fivemlogs-setup', 'logs'].includes(c.name)
+      ['status-setup', 'status-banner', 'anti-nuke', 'staff-roles', 'banall', 'fivemlogs-setup', 'logs', 'roleadd-setup', 'addrole-add', 'roleadd-remove'].includes(c.name)
     );
     const fallbackGuildIds = [
       '1554232173035528223',
