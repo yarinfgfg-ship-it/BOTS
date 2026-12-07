@@ -48,7 +48,9 @@ const {
   getServerStatus,
   joinLink,
   buildGuildStatusEmbed,
+  buildGuildStatusComponents,
   guildStatusSignature,
+  liveServerStatus,
   resolveStatusStats,
 } = require('./src/serverStatus');
 const fivemLogs = require('./src/fivemLogs');
@@ -323,12 +325,16 @@ async function createStatusCard(guild) {
     }
   }
 
-  const sent = await channel.send({ embeds: [buildGuildStatusEmbed(guild)] });
+  const live = await liveServerStatus();
+  const sent = await channel.send({
+    embeds: [buildGuildStatusEmbed(guild, null, live)],
+    components: [buildGuildStatusComponents(live?.code)],
+  });
   guildConfig.set(guild.id, {
     statusChannelId: channel.id,
     statusMessageId: sent.id,
   });
-  statusSignatures.set(sent.id, guildStatusSignature(guild));
+  statusSignatures.set(sent.id, guildStatusSignature(guild, null, live));
   statusDiscoveryDone.delete(guild.id);
   return true;
 }
@@ -339,7 +345,8 @@ async function refreshStatusCard(guild, force = false) {
   const stored = await findStoredStatusMessage(guild);
   if (!stored?.message?.edit) return createStatusCard(guild);
 
-  const signature = guildStatusSignature(guild);
+  const live = await liveServerStatus();
+  const signature = guildStatusSignature(guild, null, live);
   if (!force && statusSignatures.get(stored.message.id) === signature) {
     statusDebug.skips += 1;
     statusDebug.lastSkip = new Date().toISOString();
@@ -348,10 +355,10 @@ async function refreshStatusCard(guild, force = false) {
 
   try {
     await stored.message.edit({
-      embeds: [buildGuildStatusEmbed(guild)],
+      embeds: [buildGuildStatusEmbed(guild, null, live)],
+      components: [buildGuildStatusComponents(live?.code)],
       files: [],
       attachments: [],
-      components: [],
     });
     statusSignatures.set(stored.message.id, signature);
     statusDebug.edits += 1;
@@ -3018,20 +3025,24 @@ client.on(Events.InteractionCreate, async (interaction) => {
           } catch {
             // Interaction may already be acknowledged.
           }
-          const embed = buildGuildStatusEmbed(interaction.guild);
+          const live = await liveServerStatus();
+          const embed = buildGuildStatusEmbed(interaction.guild, null, live);
+          const components = [buildGuildStatusComponents(live?.code)];
           let sent = null;
           try {
-            sent = await interaction.editReply({ embeds: [embed] });
+            sent = await interaction.editReply({ embeds: [embed], components });
           } catch (err) {
             console.error('[status-setup] edit reply:', err.message);
-            sent = await interaction.followUp({ embeds: [embed] }).catch(() => null);
+            sent = await interaction
+              .followUp({ embeds: [embed], components })
+              .catch(() => null);
           }
           if (sent?.id) {
             guildConfig.set(interaction.guild.id, {
               statusChannelId: interaction.channel.id,
               statusMessageId: sent.id,
             });
-            statusSignatures.set(sent.id, guildStatusSignature(interaction.guild));
+            statusSignatures.set(sent.id, guildStatusSignature(interaction.guild, null, live));
             statusDiscoveryDone.delete(interaction.guild.id);
           }
           return;
